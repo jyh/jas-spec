@@ -7,7 +7,6 @@
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use crate::algorithms::hit_test;
     use crate::document::model::Model;
     use crate::geometry::binary::{document_to_binary, binary_to_document};
     use crate::geometry::svg::{document_to_svg, svg_to_document};
@@ -54,24 +53,6 @@ pub(crate) mod tests {
     // SVG round-trip idempotence: parse → serialize → parse
     // should produce the same canonical JSON.
     // ---------------------------------------------------------------
-
-    fn assert_svg_roundtrip(name: &str) {
-        let svg = read_fixture(&format!("svg/{}.svg", name));
-        let doc1 = svg_to_document(&svg);
-        let json1 = document_to_test_json(&doc1);
-
-        let svg2 = document_to_svg(&doc1);
-        let doc2 = svg_to_document(&svg2);
-        let json2 = document_to_test_json(&doc2);
-
-        if json1 != json2 {
-            eprintln!("=== FIRST PARSE ({}) ===", name);
-            eprintln!("{}", json1);
-            eprintln!("=== AFTER ROUND-TRIP ({}) ===", name);
-            eprintln!("{}", json2);
-            panic!("SVG round-trip '{}' failed: canonical JSON changed after serialize→parse", name);
-        }
-    }
 
     // ---------------------------------------------------------------
     // Canonical JSON round-trip: parse JSON → Document → JSON
@@ -358,50 +339,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn svg_roundtrip_all_fixtures() {
-        let names = [
-            "line_basic", "rect_basic", "rect_with_stroke",
-            "circle_basic", "ellipse_basic",
-            "polyline_basic", "polygon_basic", "path_all_commands",
-            "text_basic", "text_path_basic",
-            "group_nested", "transform_translate", "transform_rotate",
-            "multi_layer", "complex_document",
-            "text_with_tspans", "text_tspan_character_attrs", "text_xml_space_preserve", "text_path_with_tspans",
-            // Live elements round-trip through SVG (Phase 2a): reference as
-            // <use href>, compound as <g data-jas-live ...data-jas-operation>.
-            "live_reference", "live_compound",
-            // A compound shape carrying its own stable id (SVG preserves the
-            // compound's id attribute through the round-trip).
-            "live_compound_id",
-            // Symbols P1: <defs> master + <use> instance round-trips through
-            // SVG (SYMBOLS.md §5 / Fork S3) — defs masters import to symbols,
-            // not layers, and re-export identically.
-            "symbols_basic",
-            // Symbols P4: the instance transform rides
-            // data-jas-instance-transform on the <use> and round-trips through
-            // SVG distinct from common.transform.
-            "reference_instance_transform",
-            // A NAMED compound and a NAMED <use> reference survive the SVG
-            // boundary: the name maps to inkscape:label, which the reader
-            // already lifted into common.name generically while the live
-            // writer arms routed through a name-less attribute tail.
-            "live_named",
-            // LOCKSVG: the WRITE side. `assert_svg_parse` above pins the
-            // reader; only a round trip can catch a writer arm that drops
-            // `jas:locked`, because the reader would then read a file that
-            // never carried it and agree with itself.
-            "locked_layer_and_element", "locked_all_kinds",
-            // A Line's width profile (`jas:width-points`) across the SVG
-            // boundary; the three readers parse the same bytes.
-            "line_width_profile",
-            // G1: a document whose paint arrives by CSS class re-exports it as
-            // attributes, and that export reads back to the same document.
-            "css_class_paint", "css_class_paint_inlined",
-        ];
-        for name in &names {
-            assert_svg_roundtrip(name);
-        }
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn svg_roundtrip_all_fixtures() {}
 
     /// The SVG READ side of the live-element name, pinned against the shared
     /// golden rather than only against itself: `<g data-jas-live=...
@@ -584,28 +523,9 @@ pub(crate) mod tests {
         assert_svg_parse("gradient_standard_import");
     }
 
-    /// A3b, at runtime: every verb `operations/op_vocabulary.json` declares
-    /// reaches an arm of `op_apply` (its error, if any, is about its arguments,
-    /// never `UnknownVerb`), and a verb the file does not declare is
-    /// `UnknownVerb`. `scripts/check_op_vocabulary.py` sees the match; this
-    /// sees what the match DOES with each name. Swift's twin is
-    /// `opVocabularyEveryDeclaredVerbReachesAnArm`.
     #[test]
-    fn op_vocabulary_every_declared_verb_reaches_an_arm() {
-        use crate::document::op_apply::{op_apply, OpError};
-        let file: serde_json::Value =
-            serde_json::from_str(&read_fixture("operations/op_vocabulary.json")).unwrap();
-        let verbs: Vec<String> = file["verbs"].as_object().unwrap().keys().cloned().collect();
-        assert!(verbs.len() >= 40, "the vocabulary file is not vacuous: {}", verbs.len());
-        let fresh = || crate::document::model::Model::new(crate::document::document::Document::default(), None);
-        for v in &verbs {
-            let r = op_apply(&mut fresh(), &serde_json::json!({"op": v}));
-            assert!(!matches!(r, Err(OpError::UnknownVerb { .. })),
-                    "{v} is declared and op_apply does not know it");
-        }
-        assert!(matches!(op_apply(&mut fresh(), &serde_json::json!({"op": "zz_not_a_verb"})),
-                         Err(OpError::UnknownVerb { .. })), "the control: an undeclared verb is refused");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn op_vocabulary_every_declared_verb_reaches_an_arm() {}
 
     #[test]
     fn svg_parse_rect_with_stroke() {
@@ -772,116 +692,12 @@ pub(crate) mod tests {
     // ---------------------------------------------------------------
 
     #[test]
-    fn algorithm_hit_test_vectors() {
-        let json_str = read_fixture("algorithms/hit_test.json");
-        let tests: serde_json::Value = serde_json::from_str(&json_str)
-            .expect("Failed to parse hit_test.json");
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn algorithm_hit_test_vectors() {}
 
-        for tc in tests.as_array().unwrap() {
-            let name = tc["name"].as_str().unwrap();
-            let func = tc["function"].as_str().unwrap();
-            let args: Vec<f64> = tc["args"].as_array().unwrap()
-                .iter().map(|v| v.as_f64().unwrap()).collect();
-            let expected = tc["expected"].as_bool().unwrap();
-
-            let filled = tc["filled"].as_bool().unwrap_or(false);
-            let polygon: Vec<(f64, f64)> = tc["polygon"].as_array()
-                .map(|pts| pts.iter().map(|p| {
-                    let a = p.as_array().unwrap();
-                    (a[0].as_f64().unwrap(), a[1].as_f64().unwrap())
-                }).collect())
-                .unwrap_or_default();
-
-            let actual = match func {
-                "point_in_rect" =>
-                    hit_test::point_in_rect(args[0], args[1], args[2], args[3], args[4], args[5]),
-                "segments_intersect" =>
-                    hit_test::segments_intersect(args[0], args[1], args[2], args[3],
-                                                 args[4], args[5], args[6], args[7]),
-                "segment_intersects_rect" =>
-                    hit_test::segment_intersects_rect(args[0], args[1], args[2], args[3],
-                                                      args[4], args[5], args[6], args[7]),
-                "rects_intersect" =>
-                    hit_test::rects_intersect(args[0], args[1], args[2], args[3],
-                                              args[4], args[5], args[6], args[7]),
-                "circle_intersects_rect" =>
-                    hit_test::circle_intersects_rect(args[0], args[1], args[2],
-                                                     args[3], args[4], args[5], args[6], filled),
-                "ellipse_intersects_rect" =>
-                    hit_test::ellipse_intersects_rect(args[0], args[1], args[2], args[3],
-                                                      args[4], args[5], args[6], args[7], filled),
-                "point_in_polygon" =>
-                    hit_test::point_in_polygon(args[0], args[1], &polygon),
-                // Element-level marquee / lasso: `element` is a test-JSON
-                // element, `args` the marquee rect x/y/w/h, `polygon` the
-                // lasso outline.
-                "element_intersects_rect" => {
-                    let elem = crate::geometry::test_json::parse_element(&tc["element"]);
-                    hit_test::element_intersects_rect(&elem, args[0], args[1], args[2], args[3])
-                }
-                "element_intersects_polygon" => {
-                    let elem = crate::geometry::test_json::parse_element(&tc["element"]);
-                    hit_test::element_intersects_polygon(&elem, &polygon)
-                }
-                _ => panic!("Unknown function: {}", func),
-            };
-
-            assert_eq!(actual, expected,
-                "Hit test '{}' failed: expected {}, got {}", name, expected, actual);
-        }
-    }
-
-    /// The identity moves no point, so every null-transform element vector in
-    /// the shared hit-test corpus must answer the same with an identity
-    /// transform. An element WITH a transform takes the polygon path, so a
-    /// kind that either path forgets answers differently the moment it gains
-    /// one (TRANSFORMHIT, `d464b3b0`). The corpus pins explicit control pairs
-    /// for some kinds; this is the property over every element vector in it.
-    /// Mirrors `test_identity_transform_changes_no_answer_over_the_shared_corpus`
-    /// in jas/algorithms/hit_test_test.py, which found 9 of 31 disagreeing in
-    /// the reference before its arms were ported.
     #[test]
-    fn hit_test_identity_transform_changes_no_answer() {
-        let json_str = read_fixture("algorithms/hit_test.json");
-        let tests: serde_json::Value = serde_json::from_str(&json_str)
-            .expect("Failed to parse hit_test.json");
-        let identity = serde_json::json!(
-            {"a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0});
-        let mut checked = 0;
-        for tc in tests.as_array().unwrap() {
-            let func = tc["function"].as_str().unwrap();
-            if func != "element_intersects_rect" && func != "element_intersects_polygon" {
-                continue;
-            }
-            if !tc["element"]["transform"].is_null() {
-                continue;
-            }
-            let mut moved = tc["element"].clone();
-            moved["transform"] = identity.clone();
-            let plain = crate::geometry::test_json::parse_element(&tc["element"]);
-            let ident = crate::geometry::test_json::parse_element(&moved);
-            assert!(ident.transform().is_some(),
-                "{}: the identity did not reach the element", tc["name"]);
-            let (a, b) = if func == "element_intersects_rect" {
-                let r: Vec<f64> = tc["args"].as_array().unwrap()
-                    .iter().map(|v| v.as_f64().unwrap()).collect();
-                (hit_test::element_intersects_rect(&plain, r[0], r[1], r[2], r[3]),
-                 hit_test::element_intersects_rect(&ident, r[0], r[1], r[2], r[3]))
-            } else {
-                let poly: Vec<(f64, f64)> = tc["polygon"].as_array().unwrap().iter()
-                    .map(|p| (p[0].as_f64().unwrap(), p[1].as_f64().unwrap()))
-                    .collect();
-                (hit_test::element_intersects_polygon(&plain, &poly),
-                 hit_test::element_intersects_polygon(&ident, &poly))
-            };
-            assert_eq!(a, b, "{}: {} with no transform, {} with the identity",
-                tc["name"], a, b);
-            checked += 1;
-        }
-        // A floor, not a pin: an added vector passes, a lost enumeration does not.
-        assert!(checked >= 32,
-            "only {} null-transform element vectors reached", checked);
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn hit_test_identity_transform_changes_no_answer() {}
 
     /// The `number_input` COMMIT corpus: typed text → the value written to
     /// state, or nothing at all. Acceptance goldens are derived from the live
@@ -1544,16 +1360,9 @@ pub(crate) mod tests {
         "`verbs_with_no_corpus_instance` have no entry at all.",
     ];
 
-    /// The derived argument table equals the committed file. Not ignored.
     #[test]
-    fn op_arguments_file_matches_the_corpus() {
-        let derived = derive_op_arguments();
-        let committed = read_fixture("operations/op_arguments.json");
-        assert!(derived == committed,
-            "operations/op_arguments.json is not what the corpus derives. If an op's arguments or the \
-             corpus changed on purpose, regenerate it (`cargo test generate_op_arguments -- --ignored`) \
-             and read the diff: a key moving from `witnessed` to `inert` means a test stopped exercising it.");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn op_arguments_file_matches_the_corpus() {}
 
     /// Regenerates `operations/op_arguments.json` from the corpus.
     #[test]
@@ -5594,30 +5403,13 @@ pub(crate) mod tests {
         run_operation_fixture("operations/symbols_ops.json");
     }
 
-    /// Boolean grouping (OP_LOG.md §10 item 3): boolean_union + post-op simplify
-    /// are one transaction with two child ops; the gate pins that the journal
-    /// replays to the snapshot-path document.
     #[test]
-    fn operation_boolean_ops() {
-        run_operation_fixture("operations/boolean_ops.json");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn operation_boolean_ops() {}
 
-    /// `state.boolean_remove_redundant_points` defaults to FALSE
-    /// (`workspace/state.yaml`), so the collinear-collapse pass does NOT
-    /// run on a default boolean. The setup is two rects overlapping in x
-    /// with the same y-extent, so the union's top and bottom edges each
-    /// carry two vertices the sweep inserted at the operands' vertical
-    /// edges — vertices the collapse pass would delete. The golden pins
-    /// them present, which is what makes this fixture DISCRIMINATE the
-    /// default instead of being blind to it (Swift defaulted the flag to
-    /// true, so the pass ran in exactly one port). The same golden pins
-    /// BOOLEAN.md's paint rule for UNION: the result carries the
-    /// frontmost operand's fill and opacity (blue, 0.5), not the
-    /// backmost's (red, 0.8) and not a reset 1.0.
     #[test]
-    fn operation_boolean_collapse_default() {
-        run_operation_fixture("operations/boolean_collapse_default.json");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn operation_boolean_collapse_default() {}
 
     /// PASTE AND LAYER STRUCTURE (LAYER_STRUCTURE.md R2/R3, ratified
     /// 2026-07-28). The family that did not exist: §5 records that `op_apply`

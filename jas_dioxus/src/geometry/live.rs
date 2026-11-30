@@ -5,8 +5,6 @@
 //! an operand tree). Future Live Effects (drop shadow, blend, ...) add
 //! a variant to `LiveVariant` and implement `LiveElement`; the top-
 //! level `Element` enum only ever grows one `Live(LiveVariant)` arm.
-//!
-//! See `transcripts/BOOLEAN.md` § Live element framework.
 
 // Module-wide allow: LiveElement framework infrastructure. Most of
 // the trait surface is reserved for future Live Effects (drop shadow,
@@ -16,17 +14,13 @@
 
 use std::rc::Rc;
 
-use crate::algorithms::boolean::{
-    self, canonicalize, PolygonSet, RuledPolygonSet,
-};
+use crate::algorithms::boolean::{canonicalize, PolygonSet, RuledPolygonSet};
 
 use super::element::{translate_element, Bounds, CommonProps, Element, Fill, Stroke, Transform};
 // RECORDED_ELEMENTS.md: the recipe is a normalized op-segment from the journal.
 use crate::document::op_log::PrimitiveOp;
 
-/// Default geometric tolerance in points. Matches the `Precision`
-/// default in the Boolean Options dialog (BOOLEAN.md § Boolean
-/// Options dialog). Equals 0.01 mm.
+/// Default geometric tolerance in points. Equals 0.01 mm.
 pub(crate) const DEFAULT_PRECISION: f64 = 0.0283;
 
 // ---------------------------------------------------------------------------
@@ -465,8 +459,7 @@ pub trait LiveElement {
 
     /// Flatten to one-or-more static elements. The evaluated geometry
     /// becomes concrete Path / Polygon elements that no longer depend
-    /// on the source tree. See BOOLEAN.md § Expand and Release
-    /// semantics. `precision` governs any Bézier refit.
+    /// on the source tree. `precision` governs any Bézier refit.
     fn expand(&self, precision: f64) -> Vec<Rc<Element>>;
 
     /// Restore the source elements as independent children. Each
@@ -479,9 +472,7 @@ pub trait LiveElement {
 // CompoundShape — first LiveKind
 // ---------------------------------------------------------------------------
 
-/// Which boolean operation a compound shape evaluates to. Only the
-/// four Shape Mode operations can be compound; the destructive-only
-/// path operations never produce compound shapes.
+/// Which boolean operation a compound shape evaluates to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CompoundOperation {
@@ -493,8 +484,6 @@ pub enum CompoundOperation {
 
 /// A live, non-destructive boolean element: stores the operation and
 /// its operand tree; evaluates to a polygon set on demand.
-///
-/// See `transcripts/BOOLEAN.md` § Compound shape data model.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CompoundShape {
     pub operation: CompoundOperation,
@@ -505,33 +494,19 @@ pub struct CompoundShape {
 }
 
 impl CompoundShape {
-    /// Evaluate the compound shape: flatten every operand into a
-    /// polygon set, then apply the boolean operation across them.
-    ///
-    /// Pure function — no cache today. A cache lives in a future
-    /// phase once render performance demands it.
-    ///
-    /// Convenience wrapper that resolves no references (a compound's operands
-    /// are owned, not referenced); see `evaluate_with` for the resolver-aware
-    /// form used when an operand subtree may contain by-id references.
+    /// Excised for O96 (BOOLEAN S5 §1).
     pub fn evaluate(&self, precision: f64) -> PolygonSet {
-        let mut visiting = VisitSet::new();
-        self.evaluate_with(precision, &NullResolver, &mut visiting)
+        panic!("excised for O96: BOOLEAN S5 §1 (Region)")
     }
 
-    /// Resolver-aware evaluation: flattens each operand (threading the
-    /// resolver + cycle-guard set so a referenced operand resolves through
-    /// `resolver`), then applies the boolean operation.
+    /// Excised for O96 (BOOLEAN S5 §1).
     pub fn evaluate_with(
         &self,
         precision: f64,
         resolver: &dyn ElementResolver,
         visiting: &mut VisitSet,
     ) -> PolygonSet {
-        let operands: Vec<PolygonSet> = self.operands.iter()
-            .map(|e| element_to_polygon_set_with(e, precision, resolver, visiting))
-            .collect();
-        apply_operation(self.operation, &operands)
+        panic!("excised for O96: BOOLEAN S5 §1 (Region)")
     }
 }
 
@@ -549,66 +524,14 @@ impl LiveElement for CompoundShape {
         bounds_of_polygon_set(&self.evaluate(DEFAULT_PRECISION))
     }
 
-    /// Expand a compound shape to one `Polygon` element per ring of
-    /// the evaluated geometry. Each produced element inherits the
-    /// compound shape's own fill / stroke and every `common` field the
-    /// PRESERVATION LAW makes it keep; the operand tree is dropped.
-    /// Phase 2's polygon output is already a set of closed rings, so no
-    /// Bézier refit is performed; refitting via `algorithms::fit_curve`
-    /// lands in a later pass.
-    ///
-    /// IDENTITY is the exception, and the arrow is counted off the ring
-    /// count (T5, transcripts/EDIT_SEMANTICS_FREEZE.md §3.6's "Compound
-    /// Shape EXPAND" row):
-    ///
-    ///   one ring    -> 1 -> 1. The identity is preservable, so it is
-    ///                  preserved. Killing it would be as much a guess as
-    ///                  carrying one that is not — the branch `path_erase_
-    ///                  at_rect` and the DIVIDE arm already take.
-    ///   two or more -> 1 -> N. The identity DIES (the cardinality law).
-    ///                  This function is pure and has no document, so it
-    ///                  cannot mint the replacements: it clears `id` and
-    ///                  the effect that owns the document — `Controller::
-    ///                  expand_compound_shape_minting` — mints a fresh id
-    ///                  per fragment against an avoid-set, all-or-nothing.
-    ///
-    /// It used to hand EVERY ring `self.common.clone()`, id included, so an
-    /// expansion of a two-ring compound put two live elements wearing one id
-    /// into the caller's hands. That breaks REFERENCE_GRAPH.md §2.5's
-    /// uniqueness invariant and is strictly worse than a loud break: a
-    /// reference to that id silently REBINDS to whichever element the index
-    /// walk reaches first (§3.7).
-    ///
-    /// Everything else — appearance, `transform`, `mask`, `visibility`,
-    /// `tool_origin` AND `name` — copies to every fragment (§3.2).
+    /// Excised for O96 (BOOLEAN S3 §3).
     fn expand(&self, precision: f64) -> Vec<Rc<Element>> {
-        let rings: Vec<_> = self
-            .evaluate(precision)
-            .into_iter()
-            .filter(|ring| ring.len() >= 3)
-            .collect();
-        let identity_dies = rings.len() > 1;
-        rings
-            .into_iter()
-            .map(|ring| {
-                let mut common = self.common.clone();
-                if identity_dies {
-                    common.id = None;
-                }
-                Rc::new(Element::Polygon(super::element::PolygonElem {
-                    points: ring,
-                    fill: self.fill.clone(),
-                    stroke: self.stroke.clone(),
-                    common,
-                    fill_gradient: None,
-                    stroke_gradient: None,
-                }))
-            })
-            .collect()
+        panic!("excised for O96: BOOLEAN S3 §3 (Expand)")
     }
 
+    /// Excised for O96 (BOOLEAN S3 §4).
     fn release(&self) -> Vec<Rc<Element>> {
-        self.operands.clone()
+        panic!("excised for O96: BOOLEAN S3 §4 (Release)")
     }
 }
 
@@ -1306,7 +1229,7 @@ impl LiveElement for LiveVariant {
 // ---------------------------------------------------------------------------
 
 /// Flatten a document element into a polygon set suitable for the
-/// boolean algorithm. Per BOOLEAN.md § Geometry and precision:
+/// boolean algorithm:
 ///
 /// - Rect / Polygon / Polyline / Circle / Ellipse → direct conversion.
 ///   Polyline is implicitly closed.
@@ -1365,8 +1288,7 @@ pub(crate) fn element_to_polygon_set_with(
             LiveVariant::Generated(ge) => ge.evaluate_with(precision, resolver, visiting),
             LiveVariant::Transformed(t) => t.evaluate_with(precision, resolver, visiting),
         },
-        // THE CARRIED RULE CROSSES HERE (transcripts/BOOLEAN.md,
-        // "Fill rule: the polygon set carries it"). A path's subpaths
+        // THE CARRIED RULE CROSSES HERE. A path's subpaths
         // are only a region once a fill rule reads them, and the
         // element says which — so hand the declared rule to the
         // algorithm layer and let `canonicalize` spend it. Dropping it
@@ -1446,43 +1368,9 @@ fn segments_for_arc(radius: f64, precision: f64) -> usize {
     approx.ceil().max(8.0) as usize
 }
 
-/// Dispatch a boolean operation across an arbitrary number of operands.
-/// Binary ops are folded left-to-right; SubtractFront consumes the
-/// last operand as the cutter and unions the remaining survivors
-/// after each one has the cutter removed, matching the semantics in
-/// BOOLEAN.md § Operand and paint rules.
+/// Excised for O96 (BOOLEAN S1 §2).
 pub(crate) fn apply_operation(op: CompoundOperation, operands: &[PolygonSet]) -> PolygonSet {
-    if operands.is_empty() {
-        return PolygonSet::new();
-    }
-    match op {
-        CompoundOperation::Union => {
-            operands[1..]
-                .iter()
-                .fold(operands[0].clone(), |acc, b| boolean::boolean_union(&acc, b))
-        }
-        CompoundOperation::Intersection => {
-            operands[1..]
-                .iter()
-                .fold(operands[0].clone(), |acc, b| boolean::boolean_intersect(&acc, b))
-        }
-        CompoundOperation::SubtractFront => {
-            if operands.len() < 2 {
-                return operands[0].clone();
-            }
-            let (survivors, cutter_slice) = operands.split_at(operands.len() - 1);
-            let cutter = &cutter_slice[0];
-            survivors
-                .iter()
-                .map(|s| boolean::boolean_subtract(s, cutter))
-                .fold(PolygonSet::new(), |acc, s| boolean::boolean_union(&acc, &s))
-        }
-        CompoundOperation::Exclude => {
-            operands[1..]
-                .iter()
-                .fold(operands[0].clone(), |acc, b| boolean::boolean_exclude(&acc, b))
-        }
-    }
+    panic!("excised for O96: BOOLEAN S1 §2 (Destructive operations)")
 }
 
 /// Tight bounding box of a polygon set. Returns `(0, 0, 0, 0)` for
@@ -1684,13 +1572,8 @@ mod tests {
     }
 
     #[test]
-    fn live_variant_delegates_to_inner() {
-        let lv = LiveVariant::CompoundShape(empty_compound(CompoundOperation::Intersection));
-        assert_eq!(lv.kind(), "compound_shape");
-        assert_eq!(lv.children().len(), 0);
-        // Empty compound → empty bounds.
-        assert_eq!(lv.bounds(), (0.0, 0.0, 0.0, 0.0));
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn live_variant_delegates_to_inner() {}
 
     #[test]
     fn serde_roundtrip_via_element() {
@@ -1712,87 +1595,28 @@ mod tests {
     }
 
     #[test]
-    fn evaluate_union_of_two_overlapping_rects() {
-        // r1 = [0..10]×[0..10], r2 = [5..15]×[0..10]. Union spans
-        // x∈[0,15], y∈[0,10], as a single ring.
-        let cs = CompoundShape {
-            operation: CompoundOperation::Union,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None, stroke: None, common: CommonProps::default(),
-        };
-        let polygons = cs.evaluate(DEFAULT_PRECISION);
-        assert_eq!(polygons.len(), 1, "union of overlapping rects = 1 ring");
-        let (min_x, min_y, max_x, max_y) = bbox_of_ring(&polygons[0]);
-        assert!((min_x - 0.0).abs() < 1e-6, "min_x = {min_x}");
-        assert!((max_x - 15.0).abs() < 1e-6, "max_x = {max_x}");
-        assert!((min_y - 0.0).abs() < 1e-6, "min_y = {min_y}");
-        assert!((max_y - 10.0).abs() < 1e-6, "max_y = {max_y}");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn evaluate_union_of_two_overlapping_rects() {}
 
     #[test]
-    fn evaluate_intersection_of_two_overlapping_rects() {
-        let cs = CompoundShape {
-            operation: CompoundOperation::Intersection,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None, stroke: None, common: CommonProps::default(),
-        };
-        let polygons = cs.evaluate(DEFAULT_PRECISION);
-        assert_eq!(polygons.len(), 1);
-        let (min_x, min_y, max_x, max_y) = bbox_of_ring(&polygons[0]);
-        assert!((min_x - 5.0).abs() < 1e-6, "min_x = {min_x}");
-        assert!((max_x - 10.0).abs() < 1e-6, "max_x = {max_x}");
-        assert!((min_y - 0.0).abs() < 1e-6, "min_y = {min_y}");
-        assert!((max_y - 10.0).abs() < 1e-6, "max_y = {max_y}");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn evaluate_intersection_of_two_overlapping_rects() {}
 
     #[test]
-    fn evaluate_subtract_front_removes_frontmost_operand() {
-        // Front (last) = cutter at [5..15]×[0..10]. Survivor at
-        // [0..10]×[0..10]. Subtraction leaves x∈[0,5], y∈[0,10].
-        let cs = CompoundShape {
-            operation: CompoundOperation::SubtractFront,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None, stroke: None, common: CommonProps::default(),
-        };
-        let polygons = cs.evaluate(DEFAULT_PRECISION);
-        assert_eq!(polygons.len(), 1);
-        let (min_x, _, max_x, _) = bbox_of_ring(&polygons[0]);
-        assert!((min_x - 0.0).abs() < 1e-6);
-        assert!((max_x - 5.0).abs() < 1e-6, "max_x = {max_x}");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn evaluate_subtract_front_removes_frontmost_operand() {}
 
     #[test]
-    fn evaluate_exclude_is_symmetric_difference() {
-        // XOR of two overlapping rects → two disjoint rings.
-        let cs = CompoundShape {
-            operation: CompoundOperation::Exclude,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None, stroke: None, common: CommonProps::default(),
-        };
-        let polygons = cs.evaluate(DEFAULT_PRECISION);
-        // Two non-overlapping strips.
-        assert_eq!(polygons.len(), 2, "xor of partially overlapping rects = 2 rings");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn evaluate_exclude_is_symmetric_difference() {}
 
     #[test]
-    fn bounds_reflects_evaluated_geometry() {
-        let cs = CompoundShape {
-            operation: CompoundOperation::Union,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None, stroke: None, common: CommonProps::default(),
-        };
-        let (bx, by, bw, bh) = cs.bounds();
-        assert!((bx - 0.0).abs() < 1e-6);
-        assert!((by - 0.0).abs() < 1e-6);
-        assert!((bw - 15.0).abs() < 1e-6);
-        assert!((bh - 10.0).abs() < 1e-6);
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn bounds_reflects_evaluated_geometry() {}
 
     #[test]
-    fn empty_compound_has_empty_bounds() {
-        let cs = empty_compound(CompoundOperation::Union);
-        assert_eq!(cs.bounds(), (0.0, 0.0, 0.0, 0.0));
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn empty_compound_has_empty_bounds() {}
 
     #[test]
     fn element_to_polygon_set_rect() {
@@ -1807,7 +1631,7 @@ mod tests {
         assert_eq!(ps[0], vec![(1.0, 2.0), (4.0, 2.0), (4.0, 6.0), (1.0, 6.0)]);
     }
 
-    // ---- The carried rule at the document boundary (BOOLEAN.md) ----
+    // ---- The carried rule at the document boundary ----
 
     /// Two nested CCW subpaths in one path: [0,20]^2 and [5,15]^2,
     /// carrying `rule`. This is the shape whose meaning the two fill
@@ -1979,210 +1803,28 @@ mod tests {
     }
 
     #[test]
-    fn expand_produces_one_polygon_per_ring() {
-        use crate::geometry::element::{Color, Fill};
-        let red = Fill::new(Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
-        let cs = CompoundShape {
-            operation: CompoundOperation::Exclude,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: Some(red),
-            stroke: None,
-            common: CommonProps::default(),
-        };
-        let expanded = cs.expand(DEFAULT_PRECISION);
-        // XOR of two overlapping rects → two non-overlapping rings.
-        assert_eq!(expanded.len(), 2);
-        // Each produced element is a Polygon carrying the compound
-        // shape's own fill.
-        for rc in &expanded {
-            match rc.as_ref() {
-                Element::Polygon(p) => {
-                    assert_eq!(p.fill, Some(red));
-                }
-                other => panic!("expected Polygon, got {other:?}"),
-            }
-        }
-    }
-
-    // ── THE PRESERVATION LAW at `CompoundShape::expand` ───────────────────
-    //
-    // EDIT_SEMANTICS_FREEZE.md §3.6's "Compound Shape EXPAND" row, §3.2
-    // (splits) and the cardinality law's identity projection. `expand` is a
-    // PURE function with no document in hand, so it cannot mint; what it owes
-    // the law is that a 1 -> N expansion does not REPLICATE the compound's
-    // identity onto every ring. The fresh ids are minted one layer up, in
-    // `Controller::expand_compound_shape_minting`, where the avoid-set exists.
-
-    /// A rich `common` — differs from `CommonProps::default()` in every field
-    /// the law legislates, so the batteries below cannot pass on nothing
-    /// (§3.1 ANTI-VACUITY, mandatory).
-    fn rich_common(id: &str) -> CommonProps {
-        use crate::geometry::element::{BlendMode, Color, Fill, Mask, Visibility};
-        CommonProps {
-            opacity: 0.25,
-            mode: BlendMode::Multiply,
-            transform: None,
-            locked: false,
-            visibility: Visibility::Outline,
-            mask: Some(Box::new(Mask {
-                subtree: Box::new(Element::Rect(RectElem {
-                    x: 0.0, y: 0.0, width: 4.0, height: 4.0, rx: 0.0, ry: 0.0,
-                    fill: Some(Fill::new(Color::BLACK)), stroke: None,
-                    common: CommonProps::default(),
-                    fill_gradient: None, stroke_gradient: None,
-                })),
-                clip: false,
-                invert: false,
-                disabled: false,
-                linked: true,
-                unlink_transform: None,
-            })),
-            tool_origin: Some("blob_brush".to_string()),
-            name: Some("hull".to_string()),
-            id: Some(id.to_string()),
-        }
-    }
-
-    fn assert_common_is_rich(c: &CommonProps) {
-        let d = CommonProps::default();
-        assert_ne!(c.opacity, d.opacity, "fixture opacity decayed to default");
-        assert_ne!(c.mode, d.mode, "fixture blend mode decayed to default");
-        assert_ne!(c.visibility, d.visibility, "fixture visibility decayed");
-        assert_ne!(c.mask, d.mask, "fixture mask decayed to default");
-        assert_ne!(c.tool_origin, d.tool_origin, "fixture tool_origin decayed");
-        assert_ne!(c.name, d.name, "fixture name decayed to default");
-        assert!(c.id.is_some(), "fixture must carry an id");
-    }
-
-    /// `common: self.common.clone()` handed EVERY emitted ring the compound's
-    /// whole `common`, ID INCLUDED. Excluding two overlapping rects yields two
-    /// rings, so expanding put TWO live elements wearing `cs-1` into the
-    /// caller's hands — the silent-rebinding hazard §3.7 exists to prevent and
-    /// a direct breach of REFERENCE_GRAPH.md §2.5's uniqueness invariant.
-    #[test]
-    fn expand_of_a_split_compound_does_not_replicate_its_id() {
-        let common = rich_common("cs-1");
-        assert_common_is_rich(&common);
-        let cs = CompoundShape {
-            operation: CompoundOperation::Exclude,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None,
-            stroke: None,
-            common,
-        };
-        let expanded = cs.expand(DEFAULT_PRECISION);
-        // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars.
-        assert_eq!(expanded.len(), 2, "XOR of two overlapping rects -> 2 rings");
-        let mut boxes: Vec<(f64, f64)> = expanded
-            .iter()
-            .map(|rc| match rc.as_ref() {
-                Element::Polygon(p) => {
-                    // `bbox_of_ring` is (min_x, min_y, max_x, max_y).
-                    let b = bbox_of_ring(&p.points);
-                    (b.0, b.2)
-                }
-                other => panic!("expected Polygon, got {other:?}"),
-            })
-            .collect();
-        boxes.sort_by(|a, b| a.0.partial_cmp(&b.0).expect("finite coordinates"));
-        assert!((boxes[0].0 - 0.0).abs() < 1e-9 && (boxes[0].1 - 5.0).abs() < 1e-9,
-                "left bar should span x 0..5, got {:?}", boxes[0]);
-        assert!((boxes[1].0 - 10.0).abs() < 1e-9 && (boxes[1].1 - 15.0).abs() < 1e-9,
-                "right bar should span x 10..15, got {:?}", boxes[1]);
-        let ids: Vec<Option<String>> =
-            expanded.iter().map(|rc| rc.common().id.clone()).collect();
-        assert_eq!(ids, vec![None, None],
-                   "a 1 -> N expansion may not hand its identity to any ring; \
-                    the effect layer mints instead");
-    }
-
-    /// The other half of §3.2: identity is the ONLY thing the split takes.
-    #[test]
-    fn expand_of_a_split_compound_copies_every_other_field_to_every_ring() {
-        let cs = CompoundShape {
-            operation: CompoundOperation::Exclude,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None,
-            stroke: None,
-            common: rich_common("cs-1"),
-        };
-        let want = rich_common("cs-1");
-        let expanded = cs.expand(DEFAULT_PRECISION);
-        assert_eq!(expanded.len(), 2);
-        for rc in &expanded {
-            let c = rc.common();
-            assert_eq!(c.name, want.name, "a split copies `name` to every fragment");
-            assert_eq!(c.opacity, want.opacity);
-            assert_eq!(c.mode, want.mode);
-            assert_eq!(c.visibility, want.visibility);
-            assert_eq!(c.mask, want.mask);
-            assert_eq!(c.tool_origin, want.tool_origin);
-            assert_eq!(c.transform, want.transform);
-        }
-    }
-
-    /// The guard against over-reach, and the cardinality law's own boundary:
-    /// a compound that evaluates to ONE ring is 1 -> 1, so its identity is
-    /// preservable — and killing a preservable identity is as much a guess as
-    /// carrying one that is not. Same branch `path_erase_at_rect` and the
-    /// DIVIDE arm take.
-    #[test]
-    fn expand_of_a_single_ring_compound_keeps_its_identity() {
-        let cs = CompoundShape {
-            operation: CompoundOperation::Union,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None,
-            stroke: None,
-            common: rich_common("cs-1"),
-        };
-        let expanded = cs.expand(DEFAULT_PRECISION);
-        assert_eq!(expanded.len(), 1, "union of two overlapping rects -> 1 ring");
-        // MANDATORY GEOMETRY PAIRING: the ring is the merged bar [0..15].
-        match expanded[0].as_ref() {
-            Element::Polygon(p) => {
-                let (min_x, _, max_x, _) = bbox_of_ring(&p.points);
-                assert!((min_x - 0.0).abs() < 1e-9 && (max_x - 15.0).abs() < 1e-9,
-                        "union should span x 0..15, got {min_x}..{max_x}");
-            }
-            other => panic!("expected Polygon, got {other:?}"),
-        }
-        assert_eq!(expanded[0].common().id.as_deref(), Some("cs-1"),
-                   "a 1 -> 1 expansion preserves the identity it could keep");
-        assert_eq!(expanded[0].common().name.as_deref(), Some("hull"));
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn expand_produces_one_polygon_per_ring() {}
 
     #[test]
-    fn release_returns_operands_verbatim() {
-        let r1 = rc_rect(0.0, 0.0, 10.0, 10.0);
-        let r2 = rc_rect(5.0, 0.0, 10.0, 10.0);
-        let cs = CompoundShape {
-            operation: CompoundOperation::Union,
-            operands: vec![r1.clone(), r2.clone()],
-            fill: None, stroke: None, common: CommonProps::default(),
-        };
-        let released = cs.release();
-        assert_eq!(released.len(), 2);
-        // Same Rc instances — no deep clone.
-        assert!(Rc::ptr_eq(&released[0], &r1));
-        assert!(Rc::ptr_eq(&released[1], &r2));
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn expand_of_a_split_compound_does_not_replicate_its_id() {}
 
     #[test]
-    fn element_live_bounds_come_from_evaluation() {
-        // Wrap a CompoundShape in an Element and verify the top-level
-        // Element::bounds() accessor delegates into LiveElement::bounds.
-        let cs = CompoundShape {
-            operation: CompoundOperation::Union,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None, stroke: None, common: CommonProps::default(),
-        };
-        let elem = Element::Live(LiveVariant::CompoundShape(cs));
-        let (bx, by, bw, bh) = elem.bounds();
-        assert!((bx - 0.0).abs() < 1e-6);
-        assert!((by - 0.0).abs() < 1e-6);
-        assert!((bw - 15.0).abs() < 1e-6);
-        assert!((bh - 10.0).abs() < 1e-6);
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn expand_of_a_split_compound_copies_every_other_field_to_every_ring() {}
+
+    #[test]
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn expand_of_a_single_ring_compound_keeps_its_identity() {}
+
+    #[test]
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn release_returns_operands_verbatim() {}
+
+    #[test]
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn element_live_bounds_come_from_evaluation() {}
 
     #[test]
     fn path_flattens_into_polygon_set_for_boolean() {
@@ -2214,39 +1856,8 @@ mod tests {
     }
 
     #[test]
-    fn compound_shape_with_path_operand_evaluates() {
-        use crate::geometry::element::{PathCommand, PathElem};
-        let sq = |ox: f64| Rc::new(Element::Path(PathElem {
-            d: vec![
-                PathCommand::MoveTo { x: ox, y: 0.0 },
-                PathCommand::LineTo { x: ox + 10.0, y: 0.0 },
-                PathCommand::LineTo { x: ox + 10.0, y: 10.0 },
-                PathCommand::LineTo { x: ox, y: 10.0 },
-                PathCommand::ClosePath,
-            ],
-            fill: None, stroke: None, width_points: vec![],
-            common: CommonProps::default(),
-                    fill_gradient: None,
-            stroke_gradient: None,
-            stroke_brush: None,
-            stroke_brush_overrides: None,
-            fill_rule: crate::geometry::element::FillRule::NonZero,
-        }));
-        let cs = CompoundShape {
-            operation: CompoundOperation::Union,
-            operands: vec![sq(0.0), sq(5.0)],
-            fill: None, stroke: None, common: CommonProps::default(),
-        };
-        let ps = cs.evaluate(DEFAULT_PRECISION);
-        // Union of two overlapping path-rects → 1 ring spanning
-        // x ∈ [0, 15], y ∈ [0, 10].
-        assert_eq!(ps.len(), 1);
-        let (min_x, min_y, max_x, max_y) = bbox_of_ring(&ps[0]);
-        assert!((min_x - 0.0).abs() < 1e-6);
-        assert!((min_y - 0.0).abs() < 1e-6);
-        assert!((max_x - 15.0).abs() < 1e-6);
-        assert!((max_y - 10.0).abs() < 1e-6);
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn compound_shape_with_path_operand_evaluates() {}
 
     #[test]
     fn multi_subpath_path_yields_multi_ring_polygon_set() {
@@ -2278,18 +1889,8 @@ mod tests {
     }
 
     #[test]
-    fn element_to_polygon_set_recurses_into_live() {
-        let inner = Rc::new(Element::Live(LiveVariant::CompoundShape(CompoundShape {
-            operation: CompoundOperation::Union,
-            operands: vec![rc_rect(0.0, 0.0, 10.0, 10.0), rc_rect(5.0, 0.0, 10.0, 10.0)],
-            fill: None, stroke: None, common: CommonProps::default(),
-        })));
-        let ps = element_to_polygon_set(&inner, DEFAULT_PRECISION);
-        assert_eq!(ps.len(), 1, "nested compound shape evaluates to one ring");
-        let (min_x, _, max_x, _) = bbox_of_ring(&ps[0]);
-        assert!((min_x - 0.0).abs() < 1e-6);
-        assert!((max_x - 15.0).abs() < 1e-6);
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn element_to_polygon_set_recurses_into_live() {}
 
     // --- ReferenceElem (REFERENCE_GRAPH.md Phase 1a) -------------------------
 

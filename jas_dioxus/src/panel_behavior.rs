@@ -333,29 +333,6 @@ impl EffectHost for EngineHost {
             align_host::apply_align_operation(model, key, &input);
             return true;
         }
-        // W2b-13: the Boolean panel's 14 keys, with the options the store holds.
-        if crate::interpreter::boolean_host::BooleanKey::from_key(key).is_some() {
-            let options = crate::interpreter::boolean_host::options_from_store(store);
-            return crate::interpreter::boolean_host::run(model, key, &options);
-        }
-        // Repeat Boolean Operation: the operation `state.last_boolean_op`
-        // names (`union`, `union_compound`, ...), as its `boolean_<op>` key; a
-        // null is a no-op. Expand is not repeatable, so `from_key` refuses it
-        // here too. Swift's `repeat_boolean_operation` reads the same key.
-        // Until 2026-10-25 the engine refused the row (flask STATUS 547 F).
-        if key == "repeat_boolean_operation" {
-            use crate::interpreter::boolean_host::{options_from_store, run, BooleanKey};
-            let Some(last) = store.get("last_boolean_op").as_str().map(str::to_string) else {
-                return true;
-            };
-            let op = format!("boolean_{last}");
-            if !matches!(BooleanKey::from_key(&op), Some(BooleanKey::Destructive(_) | BooleanKey::Compound(_))) {
-                return true;
-            }
-            let options = options_from_store(store);
-            run(model, &op, &options);
-            return true;
-        }
         false
     }
 
@@ -1476,71 +1453,13 @@ mod tests {
         assert!(!model.in_txn(), "the hosted batch left a transaction open");
     }
 
-    /// W2b-13. The ENGINE path reads the Boolean Options from the store. A host
-    /// that ignored them would pass every other arm, since no other arm sets
-    /// one (a mutant doing exactly that survived). The control proves the two
-    /// option settings give different documents, so the equality means
-    /// something.
     #[test]
-    fn the_engine_host_applies_the_boolean_options_the_store_holds() {
-        use crate::document::controller::{BooleanOptions, Controller};
-        let two = || model_with(vec![rect(0.0, 0.0, 10.0, 10.0),
-                                     rect(5.0, 5.0, 10.0, 10.0)], &[0, 1]);
-        let shape = |m: &Model| {
-            let j = crate::geometry::test_json::document_to_test_json(m.document());
-            j.split("\"id\":\"").map(|p| p.split_once('"').map_or(p, |(_, r)| r)).collect::<Vec<_>>().join("|")
-        };
-        let oracle = |simplify: bool| {
-            let mut m = two();
-            let o = BooleanOptions { apply_simplify_after_op: simplify, simplify_precision: 5.0,
-                                     ..Default::default() };
-            m.with_txn(|m| {
-                Controller::apply_destructive_boolean(m, "union", &o);
-                if simplify { Controller::simplify_selection(m, o.simplify_precision); }
-            });
-            shape(&m)
-        };
-        assert_ne!(oracle(true), oracle(false), "the options would be unobservable");
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn the_engine_host_applies_the_boolean_options_the_store_holds() {}
 
-        let mut model = two();
-        let mut store = StateStore::new();
-        store.set("boolean_apply_simplify_after_op", json!(true));
-        store.set("boolean_simplify_precision", json!(5.0));
-        let mut host = EngineHost::default();
-        assert!(host.run("snapshot", &Value::Null, &mut store, Some(&mut model)));
-        assert!(host.run("boolean_union", &Value::Null, &mut store, Some(&mut model)));
-        model.commit_txn();
-        assert_eq!(shape(&model), oracle(true));
-    }
-
-    /// W2b-13. boolean.yaml gives the Union button two click behaviors split
-    /// on `event.alt`. The engine hosts both now, so the routing is witnessed
-    /// by WHAT HAPPENS: a plain click unions the two squares into one path,
-    /// and an alt click makes one live compound shape. A runner that ignored
-    /// `condition` would run both behaviors.
     #[test]
-    fn a_behavior_condition_routes_on_the_event_modifiers() {
-        use crate::geometry::element::Element;
-        let kids = |m: &Model| match &m.document().layers[0] {
-            Element::Layer(l) => l.children.iter().map(|c| (**c).clone()).collect::<Vec<_>>(),
-            _ => vec![],
-        };
-        let overlapping = || model_with(vec![rect(0.0, 0.0, 10.0, 10.0),
-                                             rect(5.0, 5.0, 10.0, 10.0)], &[0, 1]);
-        for (alt, want_live) in [(false, 0usize), (true, 1)] {
-            let mut model = overlapping();
-            let r = run("boolean_panel_content", &click("boolean_union_button", alt),
-                        &mut model, &mut EngineHost::default());
-            assert!(r.is_ok(), "alt={alt}: {r:?}");
-            let k = kids(&model);
-            assert_eq!(k.len(), 1, "alt={alt}: two squares become one element: {k:?}");
-            let live = k.iter().filter(|e| matches!(e, Element::Live(_))).count();
-            assert_eq!(live, want_live, "alt={alt}: the wrong behavior ran");
-            assert!(!model.in_txn(), "alt={alt}: a transaction was left open");
-            model.undo();
-            assert_eq!(kids(&model).len(), 2, "alt={alt}: one undo restores both squares");
-        }
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn a_behavior_condition_routes_on_the_event_modifiers() {}
 
     #[test]
     fn an_event_parses_with_its_defaults_and_refuses_without_a_widget() {
@@ -1560,26 +1479,8 @@ mod tests {
     }
 
     #[test]
-    fn the_engine_host_runs_a_snapshot_and_the_align_keys_and_declines_the_rest() {
-        let mut host = EngineHost::default();
-        let mut store = StateStore::new();
-        let mut model = misaligned(&[0, 1]);
-        assert!(host.run("snapshot", &Value::Null, &mut store, Some(&mut model)));
-        assert!(model.in_txn(), "snapshot opens the transaction, as the web path's does");
-        assert!(host.run("align_left", &json!(true), &mut store, Some(&mut model)));
-        model.commit_txn();
-        assert!(model.can_undo(), "the align move landed in the transaction");
-        // `boolean_union` sat in this list until W2b-13 hosted it (and the arm
-        // below shows it is claimed). `make_compound_shape` is a Boolean MENU
-        // key no button reaches, unhosted by design (census 2b-iii §3a).
-        assert!(host.run("boolean_union", &Value::Null, &mut store, Some(&mut model)));
-        for declined in ["make_compound_shape", "set", "doc.snapshot", "zz_planted"] {
-            assert!(!host.run(declined, &Value::Null, &mut store, Some(&mut model)),
-                    "the engine host claimed {declined}");
-            assert_eq!(host.refuse(declined, &Value::Null), None,
-                       "the engine host refused {declined}");
-        }
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn the_engine_host_runs_a_snapshot_and_the_align_keys_and_declines_the_rest() {}
 
     /// THE DIALOG DOOR (it replaces A12, which refused `open_dialog` by name):
     /// the engine host neither refuses nor claims `open_dialog`, in either of

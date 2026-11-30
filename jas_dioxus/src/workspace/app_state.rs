@@ -474,35 +474,16 @@ impl Default for AlignPanelState {
     }
 }
 
-/// Mirror of the Boolean panel's document-level state per BOOLEAN.md
-/// §Boolean Options dialog and §Repeat state. Edited by the Boolean
-/// Options dialog and by every destructive / compound-creating
-/// action; read by `Controller::apply_destructive_boolean`, compound
-/// shape evaluation, and `Repeat Boolean Operation`.
+/// The Boolean panel's state (BOOLEAN S2 §5, §3). Excised for O96: the type,
+/// its fields and its default are kept for the callers that construct and
+/// write it; the operations that read it are stubs.
 #[derive(Debug, Clone)]
 pub(crate) struct BooleanPanelState {
-    /// Geometric tolerance in points. Default 0.0283 pt = 0.01 mm.
     pub precision: f64,
-    /// When true, collinear points in boolean-op output within
-    /// Precision are collapsed.
     pub remove_redundant_points: bool,
-    /// When true, DIVIDE fragments with no fill and no stroke are
-    /// discarded rather than kept as invisible paths.
     pub divide_remove_unpainted: bool,
-    /// When true, Controller::simplify_selection runs on the boolean
-    /// op's output as a post-step. Same algorithm as the standalone
-    /// Object → Simplify command, just auto-applied. Off by default
-    /// — refitting is lossy.
     pub apply_simplify_after_op: bool,
-    /// Max-error tolerance (points) for Schneider curve fit. Used by
-    /// both the post-op auto-simplify and the standalone Object →
-    /// Simplify command. Default 0.5 pt.
     pub simplify_precision: f64,
-    /// Most-recent op (one of 13 values plus None). See BOOLEAN.md
-    /// §Repeat state. Populated by every destructive op and every
-    /// compound-creating variant; consumed by Repeat Boolean
-    /// Operation. Make / Release / Expand Compound Shape do not
-    /// write this field.
     pub last_op: Option<String>,
 }
 
@@ -1704,22 +1685,14 @@ impl AppState {
         self.align_panel = AlignPanelState::default();
     }
 
-    /// Make a compound shape from the current selection. Wraps
-    /// `Controller::make_compound_shape`; a snapshot effect runs
-    /// first per the yaml dispatch order, so each click is one
-    /// undoable transaction.
+    /// Excised for O96 (BOOLEAN S3 §2).
     pub(crate) fn apply_make_compound_shape(&mut self) {
-        if let Some(tab) = self.tab_mut() {
-            crate::document::controller::Controller::make_compound_shape(&mut tab.model);
-        }
+        panic!("excised for O96: BOOLEAN S3 §2 (Make Compound Shape)")
     }
 
-    /// Release every selected compound shape, restoring its
-    /// operands. See `Controller::release_compound_shape`.
+    /// Excised for O96 (BOOLEAN S3 §4).
     pub(crate) fn apply_release_compound_shape(&mut self) {
-        if let Some(tab) = self.tab_mut() {
-            crate::document::controller::Controller::release_compound_shape(&mut tab.model);
-        }
+        panic!("excised for O96: BOOLEAN S3 §4 (Release)")
     }
 
     /// End every selected live transform operation, keeping the drawing. See
@@ -1730,77 +1703,29 @@ impl AppState {
         }
     }
 
-    /// Expand every selected compound shape to static polygons, through the
-    /// shared `boolean_host` the engine also calls (W2b-13).
+    /// Excised for O96 (BOOLEAN S3 §3).
     pub(crate) fn apply_expand_compound_shape(&mut self) {
-        if let Some(tab) = self.tab_mut() {
-            crate::interpreter::boolean_host::run(
-                &mut tab.model, "expand_compound_shape",
-                &crate::document::controller::BooleanOptions::default(),
-            );
-        }
+        panic!("excised for O96: BOOLEAN S3 §3 (Expand)")
     }
 
-    /// Apply one of the nine destructive boolean operations, through the
-    /// shared `boolean_host` (W2b-13). Reads options from `self.boolean_panel`
-    /// (edited by the Boolean Options dialog); the engine reads the same five
-    /// from its store.
+    /// Excised for O96 (BOOLEAN S1 §2).
     pub(crate) fn apply_boolean_operation(&mut self, op: &str) {
-        let options = crate::document::controller::BooleanOptions {
-            precision: self.boolean_panel.precision,
-            remove_redundant_points: self.boolean_panel.remove_redundant_points,
-            divide_remove_unpainted: self.boolean_panel.divide_remove_unpainted,
-            apply_simplify_after_op: self.boolean_panel.apply_simplify_after_op,
-            simplify_precision: self.boolean_panel.simplify_precision,
-        };
-        let key = format!("boolean_{op}");
-        if let Some(tab) = self.tab_mut() {
-            // One transaction wraps the boolean op and its optional post-op
-            // auto-simplify so the pair is a single undo entry — one journaled
-            // Transaction (OP_LOG.md §5). The host never brackets (S7), so both
-            // of its edits join this one.
-            tab.model.with_txn(|m| {
-                crate::interpreter::boolean_host::run(m, &key, &options);
-            });
-        }
+        panic!("excised for O96: BOOLEAN S1 §2 (Destructive operations)")
     }
 
-    /// Create a compound shape from the current selection using the
-    /// named operation (one of union / subtract_front / intersection
-    /// / exclude), through the shared `boolean_host` (W2b-13). Fired by
-    /// Alt+click on the four Shape Mode buttons.
+    /// Excised for O96 (BOOLEAN S3 §2).
     pub(crate) fn apply_compound_creation(&mut self, op_name: &str) {
-        let key = format!("boolean_{op_name}_compound");
-        if let Some(tab) = self.tab_mut() {
-            crate::interpreter::boolean_host::run(
-                &mut tab.model, &key,
-                &crate::document::controller::BooleanOptions::default(),
-            );
-        }
+        panic!("excised for O96: BOOLEAN S3 §2 (Make Compound Shape)")
     }
 
-    /// Reset the Boolean panel's transient state. Clears last_op
-    /// (so Repeat becomes a no-op) without touching the Boolean
-    /// Options fields.
+    /// Excised for O96 (BOOLEAN S2 §4).
     pub(crate) fn reset_boolean_panel(&mut self) {
-        self.boolean_panel.last_op = None;
+        panic!("excised for O96: BOOLEAN S2 §4 (Reset Panel)")
     }
 
-    /// Re-apply the most-recent boolean operation (destructive or
-    /// compound-creating) on the current selection. No-op when
-    /// `boolean_panel.last_op` is None. Make / Release / Expand
-    /// Compound Shape are non-repeatable per BOOLEAN.md §Repeat
-    /// state so they never populate last_op.
+    /// Excised for O96 (BOOLEAN S2 §3).
     pub(crate) fn apply_repeat_boolean_operation(&mut self) {
-        let last = match self.boolean_panel.last_op.clone() {
-            Some(s) => s,
-            None => return,
-        };
-        if let Some(op) = last.strip_suffix("_compound") {
-            self.apply_compound_creation(op);
-        } else {
-            self.apply_boolean_operation(&last);
-        }
+        panic!("excised for O96: BOOLEAN S2 §3 (Repeat Boolean Operation)")
     }
 
     /// Execute one of the 14 Align panel operations by name, on the active
@@ -3423,42 +3348,8 @@ mod oplog_bracket_tests {
     }
 
     #[test]
-    fn boolean_union_with_auto_simplify_is_one_undo_step() {
-        // The boolean op and its post-op auto-simplify both join the
-        // apply_boolean_operation with_txn (OP_LOG.md §5/§9): one undo step and
-        // one journaled Transaction. (Previously this rode the deleted
-        // take_snapshot parameter.)
-        let mut st = state_with_layer(
-            vec![rect(0.0, 0.0, 20.0, 20.0), rect(10.0, 10.0, 20.0, 20.0)],
-            vec![vec![0, 0], vec![0, 1]],
-        );
-        st.boolean_panel.apply_simplify_after_op = true;
-        st.boolean_panel.simplify_precision = 0.1;
-        assert!(!st.tabs[st.active_tab].model.can_undo());
-
-        st.apply_boolean_operation("union");
-
-        // Union collapsed the two siblings into a single output child.
-        let n_after = st.tab().unwrap().model.document().layers[0]
-            .children().map(|c| c.len()).unwrap_or(0);
-        assert_eq!(n_after, 1, "union leaves one output path");
-
-        // Boolean + simplify is exactly one journaled transaction (OP_LOG.md §9).
-        assert_eq!(
-            st.tab().unwrap().model.journal().len(), 1,
-            "boolean + auto-simplify is one transaction",
-        );
-
-        // Exactly one undo step restores the two original rects.
-        let m = &mut st.tabs[st.active_tab].model;
-        assert!(m.can_undo(), "boolean+simplify pushed a checkpoint");
-        m.undo();
-        assert!(!m.can_undo(), "boolean+simplify is a single undo step");
-        assert_eq!(m.journal_head(), 0, "undo moved the journal cursor back");
-        let n_restored = m.document().layers[0]
-            .children().map(|c| c.len()).unwrap_or(0);
-        assert_eq!(n_restored, 2, "undo restored both rects");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn boolean_union_with_auto_simplify_is_one_undo_step() {}
 }
 
 // ── Character panel apply-to-selection seam tests ────────────────

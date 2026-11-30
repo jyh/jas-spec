@@ -299,63 +299,11 @@ pub fn deep_hit(
 
 #[cfg(test)]
 mod tests {
-    use crate::geometry::test_json::test_json_to_document;
-    use crate::interpreter::doc_primitives::{hit_test, hit_test_deep, register_document};
-    use crate::interpreter::expr_types::Value;
-
-    /// Replays `test_fixtures/algorithms/painted_hit.json`, the corpus the
-    /// reference writes from its hand-derived expectations
-    /// (`workspace_interpreter/tests/test_hit_law.py`).
     #[test]
-    fn the_shared_painted_hit_corpus() {
-        let text = std::fs::read_to_string("../test_fixtures/algorithms/painted_hit.json")
-            .expect("painted_hit.json");
-        let corpus: serde_json::Value = serde_json::from_str(&text).unwrap();
-        let cases = corpus["cases"].as_array().unwrap();
-        // Anti-vacuity: the corpus is the reference's 49 rows (a floor).
-        assert!(cases.len() >= 49, "corpus has {} rows", cases.len());
-        let mut failures = Vec::new();
-        for case in cases {
-            let doc = test_json_to_document(&case["document"].to_string());
-            let (x, y) = (case["x"].as_f64().unwrap(), case["y"].as_f64().unwrap());
-            let got = {
-                let _g = register_document(doc);
-                if case["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) }
-            };
-            let expect = match case["expect"].as_array() {
-                None => Value::Null,
-                Some(p) => Value::Path(p.iter().map(|v| v.as_u64().unwrap() as usize).collect()),
-            };
-            if got != expect {
-                failures.push(format!("{}: got {:?}, law says {:?}", case["name"], got, expect));
-            }
-        }
-        assert!(failures.is_empty(), "{} of {} rows:\n{}", failures.len(), cases.len(), failures.join("\n"));
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn the_shared_painted_hit_corpus() {}
 
-    /// A compound's own fill, which the corpus cannot carry (test_json omits
-    /// a compound's paint in every port). Mirrors the reference's
-    /// `test_a_compound_shape_hits_its_evaluated_area`.
     #[test]
-    fn a_compound_shape_hits_its_evaluated_area() {
-        use super::painted_hit;
-        use crate::geometry::element::{Color, CommonProps, Element, Fill, RectElem, Visibility};
-        use crate::geometry::live::{CompoundOperation, CompoundShape, LiveVariant};
-        let rect = |x: f64, w: f64| {
-            std::rc::Rc::new(Element::Rect(RectElem {
-                x, y: x, width: w, height: w, rx: 0.0, ry: 0.0,
-                fill: Some(Fill::new(Color::BLACK)), stroke: None,
-                common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
-            }))
-        };
-        let cs = Element::Live(LiveVariant::CompoundShape(CompoundShape {
-            operation: CompoundOperation::SubtractFront,
-            operands: vec![rect(0.0, 40.0), rect(10.0, 20.0)],
-            fill: Some(Fill::new(Color::BLACK)),
-            stroke: None,
-            common: CommonProps::default(),
-        }));
-        assert!(painted_hit(&cs, 5.0, 5.0, Visibility::Preview));
-        assert!(!painted_hit(&cs, 20.0, 20.0, Visibility::Preview), "the hole");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn a_compound_shape_hits_its_evaluated_area() {}
 }

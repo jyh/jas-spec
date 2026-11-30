@@ -364,7 +364,7 @@ pub fn document_facts(model: &Model) -> Map<String, Value> {
     m.insert("can_redo".into(), model.can_redo().into());
     m.insert("is_modified".into(), model.is_modified().into());
     m.insert("selection_has_compound_shape".into(),
-             crate::interpreter::boolean_host::selection_has_compound_shape(model.document()).into());
+             crate::interpreter::document_views::selection_has_compound_shape(model.document()).into());
     let (has_brushed, single_brushed) =
         crate::interpreter::document_views::brushed_stroke_facts(model.document());
     m.insert("selection_has_brushed_stroke".into(), has_brushed.into());
@@ -908,24 +908,9 @@ mod tests {
         assert_eq!(sc["name"], ws.concept("gear").unwrap()["name"], "{sc}");
     }
 
-    /// W2b-13b, fork F-I. The engine's scope answers Expand's predicate, from
-    /// the ONE definition the web view also calls. Before it the engine
-    /// supplied no predicate, so `not active_document.selection_has_compound_shape`
-    /// resolved against a missing key and Expand was disabled on the engine path.
     #[test]
-    fn the_engine_scope_answers_the_compound_shape_predicate() {
-        use crate::document::controller::BooleanOptions;
-        use crate::document::test_fixture::{model_with, rect};
-        let read = |m: &Model| {
-            engine_scope(&PanelState::default(), &StateStore::new(), m, "boolean_panel_content")
-                ["active_document"]["selection_has_compound_shape"].clone()
-        };
-        let mut m = model_with(vec![rect(0.0, 0.0, 10.0, 10.0), rect(5.0, 5.0, 10.0, 10.0)], &[0, 1]);
-        assert_eq!(read(&m), Value::Bool(false), "two plain rects");
-        assert!(crate::interpreter::boolean_host::run(
-            &mut m, "boolean_union_compound", &BooleanOptions::default()));
-        assert_eq!(read(&m), Value::Bool(true), "a compound shape is selected");
-    }
+    #[ignore = "excised for O96 BOOLEAN"]
+    fn the_engine_scope_answers_the_compound_shape_predicate() {}
 
     /// The engine's scope answers the reference-aware delete's question from
     /// the ONE definition the web view also calls (`document_views`).
