@@ -21,6 +21,72 @@ private func readFixture(_ path: String) -> String {
     return str
 }
 
+// MARK: - O96 BOOLEAN EXCISION: the shared corpora stay the gate
+
+/// THE ONE PREDICATE every shared corpus run in this target asks: does the item
+/// named `name` reach the excised BOOLEAN realisation (a boolean operation, the
+/// compound shape's evaluation, Make, Release or Expand), all of which are
+/// `fatalError` stubs until the feature is re-synthesised from its spec? A
+/// corpus test SKIPS the items it matches and runs every other one, so the
+/// corpus keeps gating its non-boolean items; each corpus's `_boolean_subset`
+/// twin (disabled until synthesis) runs exactly the matched items. Rust's twin
+/// is `excised_boolean_fixture` (cross_language_test.rs).
+///
+/// DERIVED, NOT GUESSED: every item of the eleven corpora that call it (1066
+/// corpus-and-item pairs) was run alone, one `swift test` process each, with
+/// this predicate off; it matches exactly the 85 pairs that hit a stub's
+/// `fatalError` or failed. Rust's census over its own thirteen corpora (1078
+/// pairs, 87 failing) derived the same rule, so the two predicates are one:
+/// - a name carrying `boolean` or `compound`: the `boolean_union` verb, the
+///   boolean operation, Make, Release, Expand and Repeat cases and scripts,
+///   the Boolean panel's Reset and Repeat dialog cases, and the items whose
+///   document holds a live compound shape that the run evaluates;
+/// - three with neither word: `live_named` and `locked_all_kinds` (SVG) hold a
+///   compound shape, and `release_after_make_round_trips_two_rects` (actions)
+///   makes one; `ref_live` is Rust's (its reference documents), kept so the
+///   two ports' predicates stay one rule;
+/// - EXCEPT, with a word and no stub on either port's route: the Boolean
+///   Options dialog (`boolean_options`: its open, OK and Cancel only read and
+///   write the store), and `compound_operand_dup_id_is_deduped_on_import`
+///   (preservation), whose edit moves a bystander and never evaluates the
+///   compound its document holds.
+func excisedBooleanFixture(_ name: String) -> Bool {
+    let neitherWord = ["live_named", "locked_all_kinds", "ref_live", "release_after_make_round_trips_two_rects"]
+    let noStub = ["compound_operand_dup_id_is_deduped_on_import"]
+    if name.contains("boolean_options") || noStub.contains(name) { return false }
+    return name.contains("boolean") || name.contains("compound") || neitherWord.contains(name)
+}
+
+/// Which half of a shared corpus a run takes: the gate (every item the
+/// predicate does not match) or the boolean subset (its `_boolean_subset`
+/// twin, disabled until synthesis).
+enum O96Half: String {
+    case nonBoolean, booleanSubset
+
+    /// Whether this half runs the item named `name`.
+    func takes(_ name: String) -> Bool {
+        return excisedBooleanFixture(name) == (self == .booleanSubset)
+    }
+
+    /// The count check every corpus run ends on. `population` is the corpus's
+    /// item names, read from the corpus independently of the run's loop; the
+    /// predicate's matches among them are the count the gate must have skipped
+    /// (and the twin must have run). A gate that ran nothing fails: no vacuous
+    /// loops.
+    func expectCounts<S: Sequence>(_ corpus: String, _ population: S, ran: Int, skipped: Int)
+    where S.Element == String {
+        let names = Array(population)
+        let matched = names.filter(excisedBooleanFixture).count
+        let (wantRan, wantSkipped) = self == .nonBoolean
+            ? (names.count - matched, matched) : (matched, names.count - matched)
+        print("O96 \(corpus) [\(rawValue)]: ran \(ran), skipped \(skipped) of \(names.count)")
+        #expect(skipped == wantSkipped,
+                "\(corpus): the \(rawValue) half skipped \(skipped) item(s); the predicate matches \(matched) of \(names.count)")
+        #expect(ran == wantRan, "\(corpus): the \(rawValue) half ran \(ran) item(s), want \(wantRan)")
+        #expect(ran > 0, "\(corpus): the \(rawValue) half ran nothing, so it gates nothing")
+    }
+}
+
 /// Run a single SVG parse-equivalence test:
 /// 1. Read the SVG file.
 /// 2. Parse it into a Document.
@@ -44,7 +110,84 @@ private func assertSvgParse(_ name: String) {
 
 // MARK: - SVG round-trip idempotence
 
-@Test(.disabled("excised for O96 BOOLEAN")) func svgRoundtripAllFixtures() {}
+private func assertSvgRoundtrip(_ name: String) {
+    let svg = readFixture("svg/\(name).svg")
+    let doc1 = svgToDocument(svg)
+    let json1 = documentToTestJson(doc1)
+
+    let svg2 = documentToSvg(doc1)
+    let doc2 = svgToDocument(svg2)
+    let json2 = documentToTestJson(doc2)
+
+    if json1 != json2 {
+        print("=== FIRST PARSE (\(name)) ===")
+        print(json1)
+        print("=== AFTER ROUND-TRIP (\(name)) ===")
+        print(json2)
+    }
+    #expect(json1 == json2, "SVG round-trip '\(name)' failed")
+}
+
+@Test func svgRoundtripAllFixtures() {
+    svgRoundtripFixtures(.nonBoolean)
+}
+
+/// The boolean items of `svgRoundtripAllFixtures` (O96 BOOLEAN).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func svgRoundtripAllFixtures_boolean_subset() {
+    svgRoundtripFixtures(.booleanSubset)
+}
+
+private func svgRoundtripFixtures(_ half: O96Half) {
+    let names = [
+        "line_basic", "rect_basic", "rect_with_stroke",
+        "circle_basic", "ellipse_basic",
+        "polyline_basic", "polygon_basic", "path_all_commands",
+        "text_basic", "text_path_basic",
+        "group_nested", "transform_translate", "transform_rotate",
+        "multi_layer", "complex_document",
+        // Tspan-bearing text fixtures (TSPAN.md): styled runs + xml:space
+        // handling round-trip through the SVG codec. Mirrors the Rust
+        // svg_roundtrip_all_fixtures registration.
+        "text_with_tspans", "text_tspan_character_attrs", "text_xml_space_preserve", "text_path_with_tspans",
+        // REFERENCE_GRAPH.md Phase 2a: live element SVG codec. A reference
+        // round-trips as <use href="#id">; a compound as
+        // <g data-jas-live="compound_shape" data-jas-operation="...">.
+        // live_compound_id additionally carries the compound's own id.
+        "live_reference", "live_compound", "live_compound_id",
+        // Symbols P1: <defs> master + <use> instance round-trips through SVG
+        // (SYMBOLS.md §5 / Fork S3) — defs masters import to symbols, not
+        // layers, and re-export identically.
+        "symbols_basic",
+        // Symbols P4: the instance transform rides data-jas-instance-transform
+        // on the <use> and round-trips through SVG distinct from the render
+        // CTM (the <use transform> attr). (SYMBOLS.md §4 / Fork F2.)
+        "reference_instance_transform",
+        // A NAMED compound and a NAMED <use> reference survive the SVG
+        // boundary: the name maps to inkscape:label. Mirrors the Rust
+        // svg_roundtrip_all_fixtures registration.
+        "live_named",
+        // LOCKSVG: the WRITE side of `common.locked`. `assertSvgParse` pins
+        // the reader; only a round trip can catch a writer arm that drops
+        // `jas:locked`, because the reader would then read a file that never
+        // carried it and agree with itself. Mirrors the Rust
+        // svg_roundtrip_all_fixtures registration.
+        "locked_layer_and_element", "locked_all_kinds",
+        // A Line's width profile (`jas:width-points`) across the SVG
+        // boundary. Mirrors the Rust registration.
+        "line_width_profile",
+        // G1: paint arriving by CSS class re-exports as attributes and reads
+        // back to the same document. Mirrors the Rust registration.
+        "css_class_paint", "css_class_paint_inlined",
+    ]
+    var (ran, skipped) = (0, 0)
+    for name in names {
+        guard half.takes(name) else { skipped += 1; continue }
+        assertSvgRoundtrip(name)
+        ran += 1
+    }
+    half.expectCounts("svgRoundtripAllFixtures", names, ran: ran, skipped: skipped)
+}
 
 // MARK: - SVG parse equivalence
 
@@ -667,6 +810,15 @@ private func expectDocsEqualAtWriterResolution(
     }
 }
 
+// MARK: - Algorithm test vectors
+
+private struct HitTestCase: Decodable {
+    let name: String
+    let function: String
+    let args: [Double]
+    let expected: Bool
+}
+
 // MARK: - Operation equivalence tests
 
 private struct OpTestCase: Decodable {
@@ -1206,7 +1358,318 @@ private func transformedCanonicalDocument() -> Document {
 // removed and a pin can never rot into a silent suppression.
 // scripts/check_preservation_corpus.py gates the data shape (V1–V5).
 
-@Test(.disabled("excised for O96 BOOLEAN")) func preservationInvariants() {}
+/// Every id-bearing element of a canonical document JSON: the ids in document
+/// order, and each id's own attributes as key -> canonical-JSON-of-value with
+/// `children` stripped (a container that legitimately gained or lost a child
+/// still has ITS OWN fields compared — the T4 bystander predicate).
+private struct PreservationSnapshot {
+    var ids: [String] = []
+    var attrs: [String: [String: String]] = [:]
+}
+
+private func preservationCanonical(_ value: Any) -> String {
+    let data = try! JSONSerialization.data(
+        withJSONObject: value, options: [.sortedKeys, .fragmentsAllowed])
+    return String(data: data, encoding: .utf8)!
+}
+
+private func preservationWalk(_ node: Any, _ snap: inout PreservationSnapshot) {
+    if let arr = node as? [Any] {
+        for item in arr { preservationWalk(item, &snap) }
+        return
+    }
+    guard let obj = node as? [String: Any] else { return }
+    if obj["type"] != nil, let id = obj["id"] as? String {
+        snap.ids.append(id)
+        var fields: [String: String] = [:]
+        for (k, v) in obj where k != "children" {
+            fields[k] = preservationCanonical(v)
+        }
+        snap.attrs[id] = fields
+    }
+    for key in ["layers", "children", "symbols"] {
+        if let v = obj[key] { preservationWalk(v, &snap) }
+    }
+}
+
+private func preservationSnapshot(_ docJson: String) -> PreservationSnapshot {
+    let parsed = try! JSONSerialization.jsonObject(
+        with: docJson.data(using: .utf8)!, options: [])
+    var snap = PreservationSnapshot()
+    preservationWalk(parsed, &snap)
+    return snap
+}
+
+/// Evaluate the six document-level invariants for one vector. `nil` = held.
+private func preservationInvariantsFor(
+    _ tc: [String: Any], _ before: PreservationSnapshot, _ after: PreservationSnapshot
+) -> [(String, String?)] {
+    let subject = Set(tc["subject_ids"] as! [String])
+    let consumed = Set(tc["consumed_ids"] as! [String])
+    let speaksTo = Set(tc["speaks_to"] as! [String])
+    let wantFresh = (tc["expected_fresh_ids"] as! NSNumber).intValue
+
+    let beforeSet = Set(before.ids)
+    let afterSet = Set(after.ids)
+    var out: [(String, String?)] = []
+
+    // id_uniqueness — the REFERENCE_GRAPH.md §2.5 uniqueness invariant.
+    var counts: [String: Int] = [:]
+    for id in after.ids { counts[id, default: 0] += 1 }
+    let dups = counts.filter { $0.value > 1 }.keys.sorted()
+    out.append(("id_uniqueness", dups.isEmpty ? nil
+        : "id(s) appear more than once after the edit: \(dups)"))
+
+    // id_survival — every identity the edit did not consume is still there.
+    let lost = beforeSet.filter { !consumed.contains($0) && !afterSet.contains($0) }.sorted()
+    out.append(("id_survival", lost.isEmpty ? nil
+        : "id(s) present before and NOT consumed vanished: \(lost)"))
+
+    // consumed_ids_die — over-preservation is a violation too (§3.3).
+    let survived = consumed.filter { afterSet.contains($0) }.sorted()
+    out.append(("consumed_ids_die", survived.isEmpty ? nil
+        : "id(s) the edit consumed rode out on the result: \(survived)"))
+
+    // fresh_ids — how many identities the edit minted.
+    let fresh = afterSet.subtracting(beforeSet).sorted()
+    out.append(("fresh_ids", fresh.count == wantFresh ? nil
+        : "expected \(wantFresh) freshly minted id(s), got \(fresh.count) (\(fresh))"))
+
+    // bystanders_unchanged — T4, including the containers the edit rebuilt to
+    // reach its target. Compared only for bystanders that still carry their id;
+    // a bystander whose id was destroyed is id_survival's failure, not this one's.
+    var bystFail: [String] = []
+    for id in beforeSet.sorted() {
+        if subject.contains(id) || consumed.contains(id) { continue }
+        guard let b = before.attrs[id], let a = after.attrs[id] else { continue }
+        // Report the DIFFERING KEYS only — dumping both whole attribute maps
+        // buries the one changed field under twenty unchanged ones.
+        for key in Set(b.keys).union(a.keys).sorted() where b[key] != a[key] {
+            bystFail.append("\(id).\(key): \(b[key] ?? "<absent>") -> \(a[key] ?? "<absent>")")
+        }
+    }
+    out.append(("bystanders_unchanged", bystFail.isEmpty ? nil
+        : "bystander attributes changed: \(bystFail)"))
+
+    // subject_fields_only — clause 1: only the spoken-to keys may differ.
+    var subjFail: [String] = []
+    for id in subject.sorted() {
+        guard let b = before.attrs[id], let a = after.attrs[id] else { continue }
+        for key in Set(b.keys).union(a.keys).sorted() {
+            if speaksTo.contains(key) { continue }
+            if b[key] != a[key] {
+                subjFail.append("\(id).\(key): \(b[key] ?? "<absent>") -> \(a[key] ?? "<absent>")")
+            }
+        }
+    }
+    out.append(("subject_fields_only", subjFail.isEmpty ? nil
+        : "subject changed keys outside speaks_to \(speaksTo.sorted()): \(subjFail)"))
+
+    return out
+}
+
+/// Apply one preservation vector's edit and return the canonical document JSON
+/// before and after.
+///
+/// A vector drives its edit through ONE of two production paths, chosen by its
+/// own shape: `events` replays pointer input through the real tool (the gesture
+/// corpus's runner), `txns`/`ops` dispatches through `opApply` (the same shape
+/// `runOperationFixture` uses). The gesture arm is not a convenience — the blob
+/// brush's commit arms are a YAML effect with NO `opApply` verb, so an op-only
+/// gate is structurally blind to them, the same shape of blindness §4.1 records
+/// for per-copy-API batteries. Mirrors Rust `preservation_invariants`.
+/// The setup document a vector names, through whichever of the two doors it
+/// declares.
+///
+/// `setup_svg` is the corpus-wide default. `setup_test_json` exists because the
+/// SVG codec has NO counterpart for a mask, a blend mode or a stroke alignment
+/// and no port writes a jas: extension for the gradients, the stroke brush or
+/// the width profile (the `svg` column of
+/// test_fixtures/expected/codec_field_survival.json) — so a corpus whose only
+/// door is SVG can never place those on a BYSTANDER, which is exactly the class
+/// EDIT_SEMANTICS_FREEZE.md T4 exists to watch. The canonical test JSON carries
+/// all twelve, so it is the door that can express the setup the law needs.
+/// Mirrors Rust `setup_document`.
+private func preservationSetupDocument(_ tc: [String: Any]) -> Document {
+    if let name = tc["setup_test_json"] as? String {
+        return testJsonToDocument(readFixture("expected/\(name)"))
+    }
+    return svgToDocument(readFixture("svg/\(tc["setup_svg"] as! String)"))
+}
+
+private func runPreservationVector(_ tc: [String: Any]) -> (before: String, after: String) {
+    let beforeJson = documentToTestJson(preservationSetupDocument(tc))
+
+    if tc["events"] != nil {
+        return (beforeJson, documentToTestJson(runGestureModel(tc).document))
+    }
+
+    let model = Model(document: preservationSetupDocument(tc))
+    let controller = Controller(model: model)
+    if let txns = tc["txns"] as? [[String: Any]] {
+        for txn in txns {
+            model.beginTxn()
+            if let txnName = txn["name"] as? String { model.nameTxn(txnName) }
+            for op in (txn["ops"] as! [[String: Any]]) {
+                applyFixtureOp(model, controller, op)
+            }
+            model.commitTxn()
+        }
+    } else {
+        model.beginTxn()
+        for op in (tc["ops"] as! [[String: Any]]) {
+            applyFixtureOp(model, controller, op)
+        }
+        model.commitTxn()
+    }
+    return (beforeJson, documentToTestJson(model.document))
+}
+
+/// Read the corpus file and return its vectors, refusing any shape that would
+/// let an EMPTIED corpus pass.
+///
+/// Measured on 2026-07-28: with the file rewritten to `[]` this test passed in
+/// 0.001s, and so did its Rust twin and both script gates — the loop below has
+/// nothing to iterate and every assertion inside it is skipped rather than
+/// failed. The floor is declared by the corpus itself (`min_vectors`) so it
+/// lives in ONE place instead of as a magic number in four, and the bare-array
+/// form is REFUSED rather than tolerated, because a tolerant reader would
+/// accept `[]` again. Mirrors Rust `preservation_vectors`.
+private func preservationVectors(_ raw: String) throws -> [[String: Any]] {
+    let root = try JSONSerialization.jsonObject(
+        with: raw.data(using: .utf8)!, options: [])
+    guard let obj = root as? [String: Any] else {
+        Issue.record("""
+            the preservation corpus's top level must be an OBJECT carrying \
+            'min_vectors' and 'vectors' — a bare array cannot declare its own \
+            floor, which is how emptying it to `[]` turned all four gates green
+            """)
+        return []
+    }
+    guard let min = obj["min_vectors"] as? Int, min >= 1 else {
+        Issue.record("the preservation corpus must declare an integer 'min_vectors' >= 1 — a floor of zero is not a floor")
+        return []
+    }
+    guard let vectors = obj["vectors"] as? [[String: Any]] else {
+        Issue.record("the preservation corpus must carry a 'vectors' array")
+        return []
+    }
+    guard vectors.count >= min else {
+        Issue.record("preservation corpus declares min_vectors=\(min) but carries \(vectors.count) — vectors were removed without lowering the floor the corpus states about itself")
+        return []
+    }
+    return vectors
+}
+
+/// THE DOCUMENT-LEVEL INVARIANT GATE. Mirrors Rust `preservation_invariants`.
+@Test func preservationInvariants() throws {
+    try preservationVectorsRun(.nonBoolean)
+}
+
+/// The boolean vectors of `preservationInvariants` (O96 BOOLEAN).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func preservationInvariants_boolean_subset() throws {
+    try preservationVectorsRun(.booleanSubset)
+}
+
+private func preservationVectorsRun(_ half: O96Half) throws {
+    let raw = readFixture("preservation/preservation_invariants.json")
+    let vectors = try preservationVectors(raw)
+    var failures: [String] = []
+    var (ran, skipped) = (0, 0)
+
+    for tc in vectors {
+        let name = tc["name"] as! String
+        guard half.takes(name) else { skipped += 1; continue }
+        ran += 1
+        let (beforeJson, afterJson) = runPreservationVector(tc)
+        let before = preservationSnapshot(beforeJson)
+        let after = preservationSnapshot(afterJson)
+
+        // Runtime anti-vacuity (the data-shape half lives in
+        // scripts/check_preservation_corpus.py).
+        #expect(beforeJson != afterJson,
+            "preservation vector '\(name)' left the document byte-identical — every invariant over it would be vacuously true")
+        let named = (tc["subject_ids"] as! [String]) + (tc["consumed_ids"] as! [String])
+        for id in named {
+            #expect(before.ids.contains(id),
+                "preservation vector '\(name)' names id '\(id)', which is absent from the loaded setup document")
+        }
+        #expect(before.ids.contains(where: { !named.contains($0) }),
+            "preservation vector '\(name)' has no bystander — T4 is unwatchable here")
+
+        // `bystander_fields_present` (optional) is the DOCUMENT-LEVEL form of
+        // §3.1's anti-vacuity guard: "every battery asserts its fixture differs
+        // from the default in every non-subject field, because a rich fixture
+        // that silently decays to defaults passes on nothing".
+        // `bystanders_unchanged` compares before against after, so a setup that
+        // lost its mask on the way IN would compare two identical mask-less
+        // snapshots and pass. Naming a field here asserts the BEFORE snapshot
+        // really carries it.
+        //
+        // A dotted name `a.b` means: top-level key `a` is present and its
+        // canonical JSON value contains the key `b` — the shape that reaches
+        // the four stroke fields, which live inside the `stroke` value rather
+        // than beside it. Mirrors Rust's arm in
+        // `assert_preservation_not_vacuous`.
+        if let present = tc["bystander_fields_present"] as? [String: [String]] {
+            for (id, keys) in present.sorted(by: { $0.key < $1.key }) {
+                #expect(!named.contains(id),
+                    "preservation vector '\(name)' lists '\(id)' under bystander_fields_present, but the vector NAMES it — a subject is not a bystander")
+                guard let attrs = before.attrs[id] else {
+                    Issue.record("preservation vector '\(name)' names bystander '\(id)', which is absent from the loaded setup document")
+                    continue
+                }
+                for key in keys {
+                    if let dot = key.firstIndex(of: ".") {
+                        let outer = String(key[key.startIndex..<dot])
+                        let inner = String(key[key.index(after: dot)...])
+                        guard let v = attrs[outer] else {
+                            Issue.record("preservation vector '\(name)': bystander '\(id)' has no '\(outer)' at all, so '\(key)' cannot be carried")
+                            continue
+                        }
+                        #expect(v.contains("\"\(inner)\":"),
+                            "preservation vector '\(name)': bystander '\(id)' was declared to carry '\(key)', but its '\(outer)' is \(v) — the fixture decayed to defaults")
+                    } else {
+                        #expect(attrs[key] != nil,
+                            "preservation vector '\(name)': bystander '\(id)' was declared to carry '\(key)', but the loaded setup does not — the fixture decayed to defaults and every invariant over that field is vacuous")
+                    }
+                }
+            }
+        }
+
+        // `must_change` (optional) turns `speaks_to` from a PERMISSION into a
+        // CLAIM. `subject_fields_only` only forbids differences OUTSIDE
+        // `speaks_to`, so listing a key there makes the gate blind to it: an
+        // implementation that stopped writing the key entirely would still be
+        // green. Naming it here asserts the edit really does rewrite it, which
+        // is what lets a corpus vector separate a behaviour rather than merely
+        // tolerate it. Mirrors Rust's arm in
+        // `assert_preservation_not_vacuous`.
+        if let mustChange = tc["must_change"] as? [String] {
+            for id in (tc["subject_ids"] as! [String]) {
+                guard let b = before.attrs[id], let a = after.attrs[id] else {
+                    Issue.record("preservation vector '\(name)' declares must_change but subject '\(id)' is missing from one of the snapshots")
+                    continue
+                }
+                for key in mustChange {
+                    #expect(b[key] != a[key],
+                        "preservation vector '\(name)' claims the edit rewrites \(id).\(key), but it is unchanged — the claim is stale, or the behaviour it watches has regressed")
+                }
+            }
+        }
+
+        let rows = (tc["expected_violations"] as! [String: Any])["swift"] as! [[String: Any]]
+        let pinned = rows.map { ($0["invariant"] as! String, $0["row"] as! String) }
+        failures += preservationPinReport(
+            name, pinned, preservationInvariantsFor(tc, before, after))
+    }
+
+    #expect(failures.isEmpty,
+        "preservation invariant gate: \(failures.count) failure(s):\n  \(failures.joined(separator: "\n  "))")
+    half.expectCounts("preservationInvariants", vectors.map { $0["name"] as! String },
+                      ran: ran, skipped: skipped)
+}
 
 /// Fold one vector's evaluated invariants against its PINS.
 ///
@@ -1591,7 +2054,186 @@ private func mcpMatch(_ want: Any, _ got: Any, _ settled: Any, _ at: String) {
     #expect(got == want)
 }
 
-@Test(.disabled("excised for O96 BOOLEAN")) func opArgumentsFileMatchesTheCorpus() {}
+/// A3b slice 2 in Swift, the twin of Rust's `op_case_observation`: what one
+/// operations corpus case does, as an agent would observe it — the document it
+/// leaves and each op's result class (`Ok` or the error class name). It calls
+/// `opApply` directly, not `applyFixtureOp`, which asserts `expected_error`.
+private func opCaseObservation(_ tc: [String: Any]) -> (String, [String]) {
+    let doc: Document
+    if let name = tc["setup_test_json"] as? String {
+        doc = testJsonToDocument(readFixture("expected/\(name)"))
+    } else {
+        doc = svgToDocument(readFixture("svg/\(tc["setup_svg"] as! String)"))
+    }
+    let model = Model(document: doc)
+    let controller = Controller(model: model)
+    var results: [String] = []
+    func run(_ op: [String: Any]) {
+        results.append(opApply(model, controller, op)?.className ?? "Ok")
+    }
+    if let txns = tc["txns"] as? [[String: Any]] {
+        for txn in txns {
+            model.beginTxn()
+            for op in (txn["ops"] as! [[String: Any]]) { run(op) }
+            model.commitTxn()
+        }
+    } else {
+        model.beginTxn()
+        for op in (tc["ops"] as! [[String: Any]]) { run(op) }
+        model.commitTxn()
+    }
+    return (documentToTestJson(model.document), results)
+}
+
+/// The JSON Schema type name of a decoded corpus value, as Rust's
+/// `json_type_name`. JSONSerialization decodes a JSON boolean as an NSNumber
+/// too, so the boolean test reads its CF type, never `is Bool`.
+private func jsonTypeName(_ v: Any) -> String {
+    switch v {
+    case is NSNull: return "null"
+    case let n as NSNumber: return CFGetTypeID(n) == CFBooleanGetTypeID() ? "boolean" : "number"
+    case is String: return "string"
+    case is [Any]: return "array"
+    case is [String: Any]: return "object"
+    default: return "unknown:\(type(of: v))"
+    }
+}
+
+/// A3b slice 2 in Swift: re-derive `operations/op_arguments.json` from the
+/// corpus, by the same drop-one-key rule as Rust's `derive_op_arguments`, and
+/// require it to equal the committed file — so Swift agrees with Rust on every
+/// witnessed argument. The fixture list is derived from disk exactly as Rust's
+/// `operation_fixtures()` derives it. The comparison is STRUCTURAL (verbs, keys,
+/// states), because two JSON writers do not share a byte format.
+///
+/// O96 BOOLEAN: the derivation runs every case the predicate does not match.
+/// The verbs only the set-aside cases carry (read from their ops) have no
+/// instance in it, so the committed file is compared with exactly those verbs
+/// moved to `verbs_with_no_corpus_instance`; every other verb, key, state and
+/// type must equal the file. Mirrors Rust's `op_arguments_file_matches_the_corpus`.
+@Test func opArgumentsFileMatchesTheCorpus() throws {
+    try opArgumentsDerivation(.nonBoolean)
+}
+
+/// The boolean share of `opArgumentsFileMatchesTheCorpus` (O96 BOOLEAN). The
+/// table is a fold over the WHOLE corpus (a key is witnessed if any case
+/// witnesses it), so the boolean cases' share is gated by the whole derivation
+/// equal to the committed file, which is this arm (`nil`: no half set aside).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func opArgumentsFileMatchesTheCorpus_boolean_subset() throws {
+    try opArgumentsDerivation(nil)
+}
+
+private func opArgumentsDerivation(_ half: O96Half?) throws {
+    let file = try JSONSerialization.jsonObject(with: Data(readFixture("operations/op_arguments.json").utf8)) as! [String: Any]
+    let vocab = try JSONSerialization.jsonObject(with: Data(readFixture("operations/op_vocabulary.json").utf8)) as! [String: Any]
+    let verbs = Set((vocab["verbs"] as! [String: Any]).keys)
+    let harnessKeys = Set(file["harness_keys"] as! [String])
+    let dir = (fixturesPath() as NSString).appendingPathComponent("operations")
+    let fixtures = try FileManager.default.contentsOfDirectory(atPath: dir)
+        .filter { $0.hasSuffix(".json") && !$0.hasSuffix("_expected.json") }
+        .filter { readFixture("operations/\($0)").contains("\"expected_json\"") }
+        .sorted()
+    var args: [String: [String: Bool]] = [:]
+    var liveHarness: [String] = []
+    var types: [String: [String: Set<String>]] = [:]
+    var cases = 0, instances = 0
+    var population: [String] = []
+    var (ran, skipped) = (0, 0)
+    // Verbs seen in a case this run takes, and in a case it sets aside.
+    var takenVerbs: Set<String> = [], asideVerbs: Set<String> = []
+    for fixture in fixtures {
+        let tests = try JSONSerialization.jsonObject(with: Data(readFixture("operations/\(fixture)").utf8)) as! [[String: Any]]
+        for tc in tests {
+            let caseName = tc["name"] as? String ?? ""
+            population.append(caseName)
+            // Every op location, as (txn index or nil, op index).
+            var locs: [(Int?, Int)] = []
+            if let txns = tc["txns"] as? [[String: Any]] {
+                for (ti, txn) in txns.enumerated() {
+                    for oi in 0..<(txn["ops"] as! [[String: Any]]).count { locs.append((ti, oi)) }
+                }
+            } else {
+                for oi in 0..<(tc["ops"] as! [[String: Any]]).count { locs.append((nil, oi)) }
+            }
+            let opAt = { (ti: Int?, oi: Int) -> [String: Any] in
+                ti.map { ((tc["txns"] as! [[String: Any]])[$0]["ops"] as! [[String: Any]])[oi] }
+                    ?? (tc["ops"] as! [[String: Any]])[oi]
+            }
+            if let half, !half.takes(caseName) {
+                skipped += 1
+                for (ti, oi) in locs { if let v = opAt(ti, oi)["op"] as? String { asideVerbs.insert(v) } }
+                continue
+            }
+            ran += 1
+            cases += 1
+            let base = opCaseObservation(tc)
+            for (ti, oi) in locs {
+                let op = opAt(ti, oi)
+                if let v = op["op"] as? String { takenVerbs.insert(v) }
+                guard let verb = op["op"] as? String, verbs.contains(verb) else { continue }
+                instances += 1
+                if args[verb] == nil { args[verb] = [:] }  // a verb with no keys still has an (empty) entry
+                if types[verb] == nil { types[verb] = [:] }
+                // Types only from ops expected to SUCCEED (no harness key), as in Rust.
+                let expectsSuccess = !harnessKeys.contains { op[$0] != nil }
+                for (k, v) in op where k != "op" && expectsSuccess && !harnessKeys.contains(k) {
+                    types[verb, default: [:]][k, default: []].insert(jsonTypeName(v))
+                }
+                for k in op.keys where k != "op" {
+                    var dropped = op
+                    dropped.removeValue(forKey: k)
+                    var m = tc
+                    if let ti {
+                        var txns = tc["txns"] as! [[String: Any]]
+                        var ops = txns[ti]["ops"] as! [[String: Any]]
+                        ops[oi] = dropped
+                        txns[ti]["ops"] = ops
+                        m["txns"] = txns
+                    } else {
+                        var ops = tc["ops"] as! [[String: Any]]
+                        ops[oi] = dropped
+                        m["ops"] = ops
+                    }
+                    let after = opCaseObservation(m)
+                    let changed = after.0 != base.0 || after.1 != base.1
+                    if harnessKeys.contains(k) {
+                        if changed { liveHarness.append("\(verb).\(k)") }
+                    } else {
+                        args[verb, default: [:]][k] = (args[verb]?[k] ?? false) || changed
+                    }
+                }
+            }
+        }
+    }
+    // FAIL CLOSED, with Rust's floors: an empty derivation agrees with nothing.
+    #expect(cases >= 100 && instances >= 300 && args.count >= 40,
+        "op-argument derivation read \(cases) case(s), \(instances) op instance(s), \(args.count) verb(s)")
+    #expect(liveHarness.isEmpty, "a HARNESS key changed what opApply does: \(liveHarness)")
+    // The verbs whose every instance this run set aside: not its to compare.
+    let setAside = asideVerbs.subtracting(takenVerbs).intersection(verbs)
+    if let half {
+        half.expectCounts("opArgumentsFileMatchesTheCorpus", population, ran: ran, skipped: skipped)
+        print("O96 opArgumentsFileMatchesTheCorpus: set aside verb(s) \(setAside.sorted())")
+    }
+    let derived = args.mapValues { $0.mapValues { $0 ? "witnessed" : "inert" } }
+    var committed = (file["arguments"] as! [String: [String: String]])
+    for verb in setAside {
+        #expect(committed.removeValue(forKey: verb) != nil,
+                "\(verb): set aside, yet the committed file has no `arguments` entry for it")
+    }
+    for verb in Set(derived.keys).union(committed.keys).sorted() where derived[verb] != committed[verb] {
+        Issue.record("op_arguments.json disagrees with Swift for `\(verb)`: file \(committed[verb].map { "\($0)" } ?? "absent"), Swift \(derived[verb].map { "\($0)" } ?? "absent")")
+    }
+    var committedTypes = (file["argument_types"] as! [String: [String: [String]]])
+    for verb in setAside { committedTypes.removeValue(forKey: verb) }
+    let derivedTypes = types.mapValues { $0.mapValues { $0.sorted() } }
+    for verb in Set(derivedTypes.keys).union(committedTypes.keys).sorted() where derivedTypes[verb] != committedTypes[verb] {
+        Issue.record("op_arguments.json argument_types disagree with Swift for `\(verb)`: file \(committedTypes[verb].map { "\($0)" } ?? "absent"), Swift \(derivedTypes[verb].map { "\($0)" } ?? "absent")")
+    }
+    let noInstance = verbs.filter { derived[$0] == nil }.sorted()
+    #expect(noInstance == ((file["verbs_with_no_corpus_instance"] as! [String]) + setAside).sorted())
+}
 
 /// A3b slice 3 in Swift, the twin of Rust's `propose_declares_each_ops_arguments`:
 /// `ops.items` carries one `anyOf` branch per declared verb, `op` as a `const`,
@@ -1672,7 +2314,40 @@ private func mcpMatch(_ want: Any, _ got: Any, _ settled: Any, _ at: String) {
     }
 }
 
-@Test(.disabled("excised for O96 BOOLEAN")) func opVocabularyEveryDeclaredVerbReachesAnArm() {}
+/// A3b, at runtime, the twin of Rust's `op_vocabulary_tests`: every verb
+/// `operations/op_vocabulary.json` declares reaches an arm of `opApply` (its
+/// error, if any, is about its arguments, never `unknownVerb`), and a verb the
+/// file does not declare is `unknownVerb`.
+@Test func opVocabularyEveryDeclaredVerbReachesAnArm() throws {
+    try opVocabularyVerbsReachAnArm(.nonBoolean)
+}
+
+/// The boolean verbs of `opVocabularyEveryDeclaredVerbReachesAnArm` (O96 BOOLEAN).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func opVocabularyEveryDeclaredVerbReachesAnArm_boolean_subset() throws {
+    try opVocabularyVerbsReachAnArm(.booleanSubset)
+}
+
+private func opVocabularyVerbsReachAnArm(_ half: O96Half) throws {
+    let json = readFixture("operations/op_vocabulary.json")
+    let file = try JSONSerialization.jsonObject(with: json.data(using: .utf8)!) as! [String: Any]
+    let verbs = (file["verbs"] as! [String: Any]).keys.sorted()
+    #expect(verbs.count >= 40, "the vocabulary file is not vacuous: \(verbs.count)")
+    var (ran, skipped) = (0, 0)
+    for v in verbs {
+        guard half.takes(v) else { skipped += 1; continue }
+        let model = Model(document: Document(layers: [Layer(children: [])], artboards: []))
+        let controller = Controller(model: model)
+        if case .unknownVerb = opApply(model, controller, ["op": v]) {
+            Issue.record("\(v) is declared and opApply does not know it")
+        }
+        ran += 1
+    }
+    half.expectCounts("opVocabularyEveryDeclaredVerbReachesAnArm", verbs, ran: ran, skipped: skipped)
+    let model = Model(document: Document(layers: [Layer(children: [])], artboards: []))
+    let r = opApply(model, Controller(model: model), ["op": "zz_not_a_verb"])
+    if case .unknownVerb = r {} else { Issue.record("the control: an undeclared verb is refused, got \(String(describing: r))") }
+}
 
 @Test func proposalLaws() throws {
     let json = readFixture("operations/proposal_laws.json")
@@ -3174,9 +3849,134 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
 
 // MARK: - Hit test algorithm vectors
 
-@Test(.disabled("excised for O96 BOOLEAN")) func algorithmHitTestVectors() {}
+@Test func algorithmHitTestVectors() throws {
+    try hitTestVectors(.nonBoolean)
+}
 
-@Test(.disabled("excised for O96 BOOLEAN")) func hitTestIdentityTransformChangesNoAnswer() {}
+/// The boolean vectors of `algorithmHitTestVectors` (O96 BOOLEAN).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func algorithmHitTestVectors_boolean_subset() throws {
+    try hitTestVectors(.booleanSubset)
+}
+
+private func hitTestVectors(_ half: O96Half) throws {
+    let json = readFixture("algorithms/hit_test.json")
+    let data = json.data(using: .utf8)!
+    let tests = try JSONDecoder().decode([HitTestCase].self, from: data)
+
+    // Use JSONSerialization for richer type handling (polygon arrays).
+    let rawData = json.data(using: .utf8)!
+    let rawTests = try JSONSerialization.jsonObject(with: rawData) as! [[String: Any]]
+
+    var (ran, skipped) = (0, 0)
+    for tc in rawTests {
+        let name = tc["name"] as! String
+        guard half.takes(name) else { skipped += 1; continue }
+        let function = tc["function"] as! String
+        let args = tc["args"] as! [Double]
+        let expected = tc["expected"] as! Bool
+        let filled = tc["filled"] as? Bool ?? false
+
+        let actual: Bool
+        switch function {
+        case "point_in_rect":
+            actual = pointInRect(args[0], args[1], args[2], args[3], args[4], args[5])
+        case "segments_intersect":
+            actual = segmentsIntersect(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+        case "segment_intersects_rect":
+            actual = segmentIntersectsRect(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+        case "rects_intersect":
+            actual = rectsIntersect(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7])
+        case "circle_intersects_rect":
+            actual = circleIntersectsRect(args[0], args[1], args[2], args[3], args[4], args[5], args[6], filled: filled)
+        case "ellipse_intersects_rect":
+            actual = ellipseIntersectsRect(args[0], args[1], args[2], args[3], args[4], args[5], args[6], args[7], filled: filled)
+        case "point_in_polygon":
+            let polyRaw = tc["polygon"] as! [[Double]]
+            let poly = polyRaw.map { ($0[0], $0[1]) }
+            actual = pointInPolygon(args[0], args[1], poly)
+        // Element-level marquee / lasso: `element` is a test-JSON element,
+        // `args` the marquee rect x/y/w/h, `polygon` the lasso outline.
+        case "element_intersects_rect":
+            let elem = parseElement(tc["element"]!)
+            actual = elementIntersectsRect(elem, args[0], args[1], args[2], args[3])
+        case "element_intersects_polygon":
+            let elem = parseElement(tc["element"]!)
+            let polyRaw = tc["polygon"] as! [[Double]]
+            actual = elementIntersectsPolygon(elem, polyRaw.map { ($0[0], $0[1]) })
+        default:
+            Issue.record("Unknown function: \(function)")
+            continue
+        }
+        #expect(actual == expected, "Hit test '\(name)' failed: expected \(expected), got \(actual)")
+        ran += 1
+    }
+    half.expectCounts("algorithmHitTestVectors", rawTests.map { $0["name"] as! String },
+                      ran: ran, skipped: skipped)
+}
+
+/// The identity moves no point, so every null-transform element vector in the
+/// shared hit-test corpus must answer the same with an identity transform. An
+/// element WITH a transform takes the polygon path, so a kind that either path
+/// forgets answers differently the moment it gains one (TRANSFORMHIT,
+/// `d464b3b0`). The corpus pins explicit control pairs for some kinds; this is
+/// the property over every element vector in it. Mirrors
+/// `hit_test_identity_transform_changes_no_answer` in Rust and the reference's
+/// `test_identity_transform_changes_no_answer_over_the_shared_corpus`, which
+/// found 9 of 31 disagreeing there before its arms were ported.
+@Test func hitTestIdentityTransformChangesNoAnswer() throws {
+    try hitTestIdentityTransform(.nonBoolean)
+}
+
+/// The boolean vectors of `hitTestIdentityTransformChangesNoAnswer` (O96 BOOLEAN).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func hitTestIdentityTransformChangesNoAnswer_boolean_subset() throws {
+    try hitTestIdentityTransform(.booleanSubset)
+}
+
+private func hitTestIdentityTransform(_ half: O96Half) throws {
+    let json = readFixture("algorithms/hit_test.json")
+    let rawTests = try JSONSerialization.jsonObject(with: json.data(using: .utf8)!)
+        as! [[String: Any]]
+    let identity: [String: Any] = ["a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0]
+    // The population: every null-transform element vector.
+    let eligible = rawTests.filter { tc in
+        let function = tc["function"] as! String
+        return (function == "element_intersects_rect" || function == "element_intersects_polygon")
+            && (tc["element"] as! [String: Any])["transform"] is NSNull
+    }
+    var (checked, skipped) = (0, 0)
+    for tc in rawTests {
+        let function = tc["function"] as! String
+        guard function == "element_intersects_rect" || function == "element_intersects_polygon"
+        else { continue }
+        var moved = tc["element"] as! [String: Any]
+        guard moved["transform"] is NSNull else { continue }
+        guard half.takes(tc["name"] as! String) else { skipped += 1; continue }
+        moved["transform"] = identity
+        let plain = parseElement(tc["element"]!)
+        let ident = parseElement(moved)
+        #expect(ident.transform != nil, "\(tc["name"]!): the identity did not reach the element")
+        let a: Bool, b: Bool
+        if function == "element_intersects_rect" {
+            let r = tc["args"] as! [Double]
+            a = elementIntersectsRect(plain, r[0], r[1], r[2], r[3])
+            b = elementIntersectsRect(ident, r[0], r[1], r[2], r[3])
+        } else {
+            let poly = (tc["polygon"] as! [[Double]]).map { ($0[0], $0[1]) }
+            a = elementIntersectsPolygon(plain, poly)
+            b = elementIntersectsPolygon(ident, poly)
+        }
+        #expect(a == b, "\(tc["name"]!): \(a) with no transform, \(b) with the identity")
+        checked += 1
+    }
+    // A floor, not a pin: an added vector passes, a lost enumeration does not.
+    // The floor is on what the enumeration REACHED, checked or set aside by the
+    // O96 predicate; the count check below holds each half to its share.
+    #expect(checked + skipped >= 32, "only \(checked + skipped) null-transform element vectors reached")
+    half.expectCounts("hitTestIdentityTransformChangesNoAnswer", eligible.map { $0["name"] as! String },
+                      ran: checked, skipped: skipped)
+}
 
 // MARK: - number_input commit vectors
 
@@ -4385,6 +5185,31 @@ private func payloadContent(_ svg: String) -> String {
 private let scriptFixtures = ["paragraph.left_indent.json", "paragraph.right_indent.json", "paragraph.first_line_indent.json", "paragraph.space_before.json", "paragraph.space_after.json", "paragraph.hyphenate.json", "paragraph.bullets.json", "paragraph.numbered_list.json", "paragraph.justify_left.json", "paragraph.justify_center.json", "paragraph.justify_right.json", "paragraph.justify_all.json", "stroke.cap_round.json", "stroke.join_bevel.json", "stroke.align_center.json", "paragraph.align_left.json", "boolean.expand.json", "distribute.horizontal_spacing.json", "distribute.vertical_spacing.json", "distribute.right.json", "distribute.top.json", "distribute.bottom.json", "boolean.merge.json", "boolean.divide.json", "boolean.trim.json", "boolean.crop.json", "boolean.subtract_back.json", "character.vertical_scale.json", "character.baseline_shift.json", "character.character_rotation.json", "align.top.json", "align.bottom.json", "distribute.vertical_center.json", "distribute.left.json", "boolean.exclude.json", "stroke.start_arrowhead.json", "stroke.end_arrowhead.json", "align.right.json", "align.right_to_artboard.json", "align.left_to_key_object.json", "distribute.horizontal_spacing_key_object.json", "align.vertical_center.json", "distribute.horizontal_center.json", "boolean.intersection.json", "boolean.subtract_front.json", "character.underline.json", "character.all_caps.json", "character.small_caps.json", "character.strikethrough.json", "character.leading.json", "character.kerning.json", "character.superscript.json", "character.subscript.json", "character.language.json", "character.anti_aliasing.json", "character.font_family.json", "character.style_name.json", "character.horizontal_scale.json", "stroke.join_miter.json", "stroke.cap_butt.json", "stroke.align_outside.json", "stroke.miter_limit.json", "properties.y.json", "properties.rotation.json", "paragraph.align_right.json", "object.group.json", "align.left.json", "character.tracking.json", "opacity.opacity.json", "paragraph.align_center.json", "paragraph.align_center_styled_wrap.json", "character.all_caps_styled_wrap.json", "character.superscript_styled_wrap.json", "character.stack_super_underline.json", "character.stack_rotation_shift.json", "properties.h.json", "stroke.align_inside.json", "stroke.join_round.json", "stroke.weight.json", "stroke.dashed.json", "stroke.dash_1.json", "stroke.gap_1.json", "stroke.dash_pair_2.json", "gradient.linear.json", "gradient.radial.json", "gradient.angle.json", "gradient.aspect_ratio.json", "gradient.method.json", "gradient.dither.json", "gradient.stop_opacity.json", "gradient.stop_location.json", "opacity.blend_mode.json", "align.horizontal_center.json", "boolean.union.json", "character.font_size.json", "color.hex.json", "properties.w.json", "properties.x.json", "stroke.cap_square.json", "selection.drag.json", "rect.draw.json", "ellipse.draw.json", "line.draw.json", "polygon.draw.json",
                                      "shortcut.delete.json", "shortcut.undo.json", "rounded_rect.draw.json", "star.draw.json", "pencil.draw.json", "rect.draw_shift.json", "partial_selection.marquee.json", "shortcut.redo.json", "ellipse.draw_shift.json", "selection.drag_alt.json", "magic_wand.click.json", "shortcut.nudge.json"]
 
+/// One menu step, `{"menu": <item id>}`: the menubar item's action, run as the
+/// live menu runs it (``MenuActions/run``, Rust `menu_native::run`). True when
+/// the item exists and its action is one of the model-pure verbs; an item this
+/// runner cannot run (a dialog, the clipboard) is refused, never skipped.
+private func runScriptMenuStep(_ itemId: String, model: Model) -> Bool {
+    func find(_ node: Any?) -> [String: Any]? {
+        if let d = node as? [String: Any] {
+            if d["id"] as? String == itemId { return d }
+            for k in d.keys.sorted() { if let f = find(d[k]) { return f } }
+        } else if let l = node as? [Any] {
+            for v in l { if let f = find(v) { return f } }
+        }
+        return nil
+    }
+    guard let entry = find(WorkspaceData.load()?.menubar()),
+          let action = entry["action"] as? String else { return false }
+    // The verbs whose YAML is `doc.op` run the declared action, as the live
+    // menu (``JasCommands``) and the engine's menu door do.
+    if MenuActions.yamlVerbs.contains(action) {
+        LayersPanel.dispatchYamlAction(action, model: model)
+        return true
+    }
+    return false
+}
+
 /// One panel step, `{"panel", "widget", "event", "value"?}`, run as the app
 /// runs it: the panel opened the way the dock opens it (its `state:` defaults,
 /// active), the scope the dock renders with (`panel`, `state`,
@@ -4436,6 +5261,35 @@ private func runScriptPanelStep(_ st: [String: Any], model: Model) -> Bool {
 /// other id is compared as bytes, and the counts of `"id":` must agree. Each
 /// accepted id becomes the token. Rust's `accept_minted_ids` is the same law.
 private let mintedToken = "<minted>"
+
+/// The open's artboard, set aside exactly as Rust's engine replay
+/// (`ffi_script_replay.rs`, `set_aside_the_opens_artboard`) and the Windows
+/// level-2 oracle (`Compare-SbReadBack`) do: every expected file is built by
+/// the codec, which adds no artboard, while a person's open adds the
+/// at-least-one artboard with a fresh id. Only when the expected names no
+/// artboards, and only exactly one, named `Artboard 1` with an 8-character
+/// base-36 id; anything else in its place is refused by name.
+private func setAsideTheOpensArtboard(_ got: String, _ want: String) -> Result<String, MintRefusal> {
+    let head = "{\"artboards\":["
+    if want.contains("\"artboards\":") || !got.hasPrefix(head) { return .success(got) }
+    guard let end = got.range(of: "],") else {
+        return .failure(MintRefusal("the read-back opens with an artboards member this reader cannot delimit"))
+    }
+    let member = String(got[got.index(got.startIndex, offsetBy: head.count - 1)...end.lowerBound])
+    guard let abs = try? JSONSerialization.jsonObject(with: member.data(using: .utf8)!) as? [[String: Any]] else {
+        return .failure(MintRefusal("the read-back opens with an artboards member this reader cannot delimit"))
+    }
+    guard abs.count == 1 else {
+        return .failure(MintRefusal("the read-back carries \(abs.count) artboards where the expected names none; the open adds exactly one"))
+    }
+    let id = abs[0]["id"] as? String ?? ""
+    let name = abs[0]["name"] as? String ?? ""
+    let base36 = id.allSatisfy { ("0"..."9").contains($0) || ("a"..."z").contains($0) }
+    guard id.count == 8, base36, name == "Artboard 1" else {
+        return .failure(MintRefusal("an artboard the expected does not name, and not the one the open adds: id \"\(id)\" name \"\(name)\""))
+    }
+    return .success("{" + String(got[end.upperBound...]))
+}
 
 private func acceptMintedIds(_ got: String, _ want: String) -> Result<String, MintRefusal> {
     let key = "\"id\":\""
@@ -4497,7 +5351,86 @@ private struct MintRefusal: Error, Equatable {
     #expect(why(acceptMintedIds(one, want)).contains("carries 1 ids where the expected names 2"))
 }
 
-@Test(.disabled("excised for O96 BOOLEAN")) func scriptCorpus() {}
+@Test func scriptCorpus() throws {
+    try scriptCorpusRun(.nonBoolean)
+}
+
+/// The boolean scripts of `scriptCorpus` (O96 BOOLEAN).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func scriptCorpus_boolean_subset() throws {
+    try scriptCorpusRun(.booleanSubset)
+}
+
+private func scriptCorpusRun(_ half: O96Half) throws {
+    #expect(!scriptFixtures.isEmpty)
+    var (ran, skipped) = (0, 0)
+    defer { half.expectCounts("scriptCorpus", scriptFixtures, ran: ran, skipped: skipped) }
+    for fixture in scriptFixtures {
+        guard half.takes(fixture) else { skipped += 1; continue }
+        ran += 1
+        let script = try JSONSerialization.jsonObject(
+            with: readFixture("input_scripts/\(fixture)").data(using: .utf8)!) as! [String: Any]
+        let item = script["item"] as! String
+        let steps = script["steps"] as! [[String: Any]]
+        guard let last = steps.last, last.count == 1, last["read"] as? String == "document" else {
+            Issue.record("script \(item): must end on a document read")
+            continue
+        }
+        var events: [[String: Any]] = []
+        // PANEL and MENU steps run through the app's widget-event route
+        // (`PanelWidgetEvents`) and the menubar's, at their place in the
+        // script: the gesture runner hands each back to `scriptStep` below.
+        for (i, st) in steps.dropLast().enumerated() {
+            if st["panel"] != nil || st["menu"] != nil {
+                events.append(["kind": "script_step", "index": i, "step": st])
+            } else if let kind = st["kind"] as? String, ["press", "move", "release"].contains(kind) {
+                events.append(st)
+            } else if st["kind"] == nil, let key = st["key"] as? String {
+                // A KEY step (the key corpus's chord form). Mirrors Rust
+                // `script_as_gesture_case`; the engine takes no `meta`.
+                if (st["meta"] as? Bool) ?? false {
+                    Issue.record("script \(item): step \(i) carries meta, which the engine's key route does not take")
+                    continue
+                }
+                var ev: [String: Any] = ["kind": "key", "key": key]
+                for m in ["ctrl", "shift", "alt"] { if let v = st[m] { ev[m] = v } }
+                events.append(ev)
+            } else {
+                Issue.record("script \(item): step \(i) is not replayable at level 1 yet (pointer and key steps only)")
+            }
+        }
+        let tc: [String: Any] = ["name": item, "setup_svg": script["setup_svg"]!, "tool": script["tool"]!,
+                                 "app_state": script["app_state"] ?? [:], "events": events]
+        let expected = readFixture("input_scripts/\(script["expected_json"] as! String)")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = runGestureModel(tc, opening: true) { ev, model in
+            let i = ev["index"] as! Int
+            let st = ev["step"] as! [String: Any]
+            if let menuId = st["menu"] as? String {
+                if !runScriptMenuStep(menuId, model: model) {
+                    Issue.record("script \(item): step \(i) \(st): the menu item did not run")
+                }
+            } else if !runScriptPanelStep(st, model: model) {
+                Issue.record("script \(item): step \(i) \(st): the panel act did not run")
+            }
+        }
+        let actual: String
+        let readBack: String
+        switch setAsideTheOpensArtboard(documentToTestJson(model.document), expected) {
+        case .success(let r): readBack = r
+        case .failure(let e):
+            Issue.record("script \(item): \(e.why)")
+            continue
+        }
+        switch acceptMintedIds(readBack, expected) {
+        case .success(let a): actual = a
+        case .failure(let e):
+            Issue.record("script \(item): \(e.why)")
+            continue
+        }
+        #expect(actual == expected, "script \(item): the level-1 read-back differs from the expected")
+    }
+}
 
 // ===============================================================
 // THE CIRCLE INVARIANT — a Shift-constrained draw is SQUARE
@@ -5440,6 +6373,22 @@ private func runActionCase(_ tc: [String: Any], svgText: String? = nil)
     return (model, layout)
 }
 
+/// OPTIONAL: `expected_layout`, a `workspace_operations/` golden the case's pane
+/// layout must equal after its actions. The window verbs move panes, not the
+/// document, so the document golden alone would pass a no-op. Mirrors Rust's
+/// `assert_action_layout`.
+private func assertActionLayout(_ tc: [String: Any], _ layout: WorkspaceLayout?) {
+    guard let file = tc["expected_layout"] as? String else { return }
+    let name = tc["name"] as! String
+    let expected = readFixture("workspace_operations/\(file)")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let actual = layout.map(workspaceToTestJson) ?? "(no layout: the case seeds none)"
+    if actual != expected {
+        print("=== EXPECTED LAYOUT (\(name)) ===\n\(expected)\n=== ACTUAL ===\n\(actual)")
+    }
+    #expect(actual == expected, "Action test '\(name)': the layout it left is not \(file)")
+}
+
 /// OPTIONAL second assertion: `expected_panel_state`.
 ///
 /// The document is not the only thing an action moves. A `fill_stroke` verb
@@ -5500,6 +6449,32 @@ private func assertActionPanelState(_ tc: [String: Any], _ model: Model) {
     }
 }
 
+/// Mirror of `assertGestureTest`: replay the action sequence and compare the
+/// canonical document JSON against the pinned golden, dumping EXPECTED/ACTUAL on
+/// mismatch. Then apply the case's optional `expected_panel_state` block.
+/// Mirrors Rust `assert_action_test`.
+private func assertActionTest(_ tc: [String: Any]) {
+    let name = tc["name"] as! String
+    let expectedFile = tc["expected_json"] as! String
+    let expected = readFixture("actions/\(expectedFile)")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+    let (model, layout) = runActionCase(tc)
+    let actual = documentToTestJson(model.document)
+
+    if actual != expected {
+        print("=== EXPECTED (\(name)) ===")
+        print(expected)
+        print("=== ACTUAL (\(name)) ===")
+        print(actual)
+    }
+    #expect(actual == expected, "Action test '\(name)' failed: canonical JSON mismatch")
+    assertActionPanelState(tc, model)
+    assertActionPanelScope(tc, model)
+    assertActionView(tc, model)
+    assertActionDialog(tc, model)
+    assertActionLayout(tc, layout)
+}
+
 /// OPTIONAL assertion: `expected_dialog`, `{"id", "params": {..}, "state":
 /// {..}}`, the dialog the action OPENS; `params` and `state` are SUBSETS.
 /// Swift opens a dialog INTO the model's store (`open_dialog` in
@@ -5529,9 +6504,387 @@ func jsonCanonValue(_ v: Any?) -> String {
     #expect(jsonCanonValue(parsed[4]) == jsonCanonValue(72))
 }
 
-@Test(.disabled("excised for O96 BOOLEAN")) func anOperationOnAGroupEqualsTheSameOperationOnItsMember() {}
+private func assertActionDialog(_ tc: [String: Any], _ model: Model) {
+    guard let expected = tc["expected_dialog"] as? [String: Any] else { return }
+    let name = tc["name"] as! String
+    let store = model.stateStore
+    guard let id = store.getDialogId() else {
+        #expect(Bool(false), "Action test '\(name)': expected_dialog, but no dialog is open")
+        return
+    }
+    #expect(keyCanonValue(id) == keyCanonValue(expected["id"] ?? NSNull()),
+            "Action test '\(name)': the dialog opened is '\(id)'")
+    let sections: [(String, [String: Any])] = [
+        ("params", store.getDialogParams() ?? [:]),
+        // The dialog namespace a widget reads: stored values plus every
+        // derived (`get`) key, as the reference's `eval_context` builds it.
+        ("state", store.evalContext()["dialog"] as? [String: Any] ?? [:]),
+    ]
+    for (section, got) in sections {
+        guard let want = expected[section] as? [String: Any] else { continue }
+        for (key, value) in want {
+            // ABSENT is not NULL: the key must be there for a null to pass.
+            guard let have = got[key] else {
+                #expect(Bool(false), "Action test '\(name)': the opened dialog's \(section) has no key '\(key)'")
+                continue
+            }
+            #expect(jsonCanonValue(have) == jsonCanonValue(value),
+                    "Action test '\(name)': dialog \(section).\(key) is \(jsonCanonValue(have)), the corpus pins \(jsonCanonValue(value))")
+        }
+    }
+}
 
-@Test(.disabled("excised for O96 BOOLEAN")) func actionCorpus() {}
+/// OPTIONAL assertion: `expected_panel_scope`, `{<panel content id>: {<key>:
+/// <value>}}`, a SUBSET of the `panel.*` scope a panel renders against (the
+/// shared panel store's scope for that panel). A verb that writes only a
+/// panel's own state moves neither the document nor `state.*`, so before this
+/// block no case could see it. Values compare as canonical JSON. Mirrors Rust
+/// `assert_action_panel_scope`.
+private func assertActionPanelScope(_ tc: [String: Any], _ model: Model) {
+    guard let expected = tc["expected_panel_scope"] as? [String: Any] else { return }
+    let name = tc["name"] as! String
+    let canon = jsonCanonValue
+    for (panel, keysAny) in expected {
+        let keys = keysAny as! [String: Any]
+        let scope = model.stateStore.getPanelState(panel)
+        for (key, want) in keys {
+            #expect(scope.keys.contains(key),
+                    "Action test '\(name)': panel \(panel) has no key \(key) in its scope at all")
+            #expect(canon(scope[key]) == canon(want),
+                    "Action test '\(name)': panel \(panel).\(key) is \(canon(scope[key])) but the corpus pins \(canon(want))")
+        }
+    }
+}
+
+// MARK: - Container-seeded metamorphic equivalence
+//
+// THE RELATION, and why it is worth a whole harness:
+//
+//     op(group[leaf], selected)  ==  op(leaf, selected), wrapper removed
+//
+// NO GOLDEN IS INVOLVED. Every other arm of this file compares JasSwift against
+// a Rust-authored pin, which can only ever find a DIVERGENCE. This one compares
+// the app against ITSELF under a transformation that must not matter, so it can
+// see a defect BOTH PORTS SHARE — and on 2026-07-29 both ports shared eight of
+// them at once, every one wearing this exact shape: a function that walked
+// `layers[i].children` and stopped, so a grouped element answered differently
+// from a loose one.
+//
+// The Rust twin is `an_operation_on_a_group_equals_the_same_operation_on_its_member`
+// in jas_dioxus/src/cross_language_test.rs. The two are deliberately NOT driven
+// from a shared expectations file: each port asks its own question of its own
+// dispatch, and where their KNOWN lists differ, the difference is a finding.
+//
+// MEASURED ON THE FIRST RUN, and worth stating precisely because it is easy to
+// over-read: this arm seeded 22 cases and disagreed on 7 — THE SAME COUNTS AND
+// THE SAME SEVEN KEYS as the Rust twin, which is why the list below could be
+// written from Rust's without a single edit. That is real cross-port evidence
+// (independent dispatch, independent language, same answer) and it is NOT a
+// verdict on whether the seven are defects. Two ports agreeing says the
+// behaviour follows the shared spec; it says nothing about whether the spec is
+// right. Triage still has to happen, and it is queued with the jas/windows seat.
+
+/// Marks a group this harness inserted, so it can be found and stripped again.
+/// A name rather than a flag because the wrapper must survive a full
+/// document → SVG → document round trip to reach the dispatch under test.
+private let seedWrapperName = "__seed_wrapper__"
+
+/// Container children, for the two kinds that have them. Local to the harness:
+/// the production accessors are file-private to their own modules, and a test
+/// that reached into them would be pinning an implementation detail rather than
+/// the relation.
+private func seedChildren(_ el: Element) -> [Element]? {
+    switch el {
+    case .group(let g): return g.children
+    case .layer(let l): return l.children
+    default: return nil
+    }
+}
+
+private func seedWithChildren(_ el: Element, _ kids: [Element]) -> Element {
+    switch el {
+    case .group(let g): return .group(g.withChildren(kids))
+    case .layer(let l): return .layer(l.withChildren(kids))
+    default: return el
+    }
+}
+
+/// Wrap the top-level element at `path` in a single-child group, IN PLACE.
+///
+/// In place is what makes multi-target selections safe: the wrapper takes the
+/// slot its element occupied, so no sibling index moves and every path in the
+/// case's `selection` stays valid while now naming a group. Returns nil when
+/// the path is not a wrappable leaf, and the caller skips the case.
+private func seedWrap(_ doc: Document, at path: [Int]) -> Document? {
+    guard path.count == 2, path[0] >= 0, path[0] < doc.layers.count else { return nil }
+    let layer = doc.layers[path[0]]
+    var kids = layer.children
+    guard path[1] >= 0, path[1] < kids.count else { return nil }
+    let inner = kids[path[1]]
+    // Leaves only. Wrapping a container would test a different relation
+    // (nesting depth) and muddy which one had failed.
+    if case .group = inner { return nil }
+    if case .layer = inner { return nil }
+    kids[path[1]] = .group(Group(children: [inner], name: seedWrapperName))
+    var layers = doc.layers
+    layers[path[0]] = layer.withChildren(kids)
+    return doc.replacing(layers: layers)
+}
+
+/// Remove the harness's wrappers, hoisting their children into the parent's
+/// slot, so the seeded result is comparable with the plain one.
+private func unwrapSeeds(_ el: Element) -> Element {
+    guard let kids = seedChildren(el) else { return el }
+    var next: [Element] = []
+    next.reserveCapacity(kids.count)
+    for k in kids {
+        let cleaned = unwrapSeeds(k)
+        if case .group(let g) = cleaned, g.name == seedWrapperName {
+            // An operation may TRANSFORM the wrapper (Scale, Rotate, Shear on a
+            // selected group); compose it into each child (wrapper ∘ child)
+            // rather than drop it. Mirrors Rust `unwrap_seeds` (2026-10-16).
+            if let w = g.transform {
+                next.append(contentsOf: g.children.map { $0.withTransformPremultiplied(w) })
+            } else {
+                next.append(contentsOf: g.children)
+            }
+        } else {
+            next.append(cleaned)
+        }
+    }
+    return seedWithChildren(el, next)
+}
+
+private func unwrapSeeds(_ doc: Document) -> Document {
+    let layers: [Layer] = doc.layers.map { l in
+        if case .layer(let cleaned) = unwrapSeeds(.layer(l)) { return cleaned }
+        return l
+    }
+    return doc.replacing(layers: layers)
+}
+
+/// Actions whose MEANING changes with a container, so the relation genuinely
+/// does not hold. Each carries its reason: an exemption without one is a
+/// clearance, and this project has spent two days on what those cost.
+private let seedExempt: [String: String] = [
+    "group": "wrapping the target is the operation's own subject",
+    "ungroup": "likewise, in reverse",
+    "ungroup_all": "likewise",
+    "promote_to_concept": "container identity is the payload",
+    "make_instance": "same",
+    "new_symbol": "same",
+    "place_instance": "same",
+]
+
+/// KNOWN disagreements, untriaged, pinned as QUESTIONS rather than answers.
+///
+/// Landing these as a list rather than as a lowered floor is deliberate: the
+/// valuable direction is that a NEW disagreement reds, and that works from the
+/// first run. Removing a row requires a fix or a recorded ruling — never a
+/// reasoned-out "probably an artifact", which is the confident-and-wrong shape
+/// this codebase keeps catching itself writing.
+///
+/// Triage is owned by the jas/windows seat (letter 14 §5), which reads
+/// transcripts/BOOLEAN.md before forming a view.
+///
+/// THE FOUR `boolean.json` ROWS ARE GONE, and they went the way this comment
+/// demands: a FIX, not a reasoned-out artifact. Triage (jas/windows seat,
+/// 2026-07-30) read BOOLEAN.md and found both halves settled — §Operand rules
+/// admits a GROUP as an operand, §Operand and paint rules gives the result the
+/// frontmost operand's paint — so the implementation was applying a settled
+/// rule to leaves only. The measured diff was exactly two fields, `fill` and
+/// `name`: the boolean seam read `Element.fill`/`Element.stroke` raw (`nil` for
+/// a container) and ran its unanimity over the WRAPPERS rather than over what
+/// spoke. See `booleanPaintSource` in Document/Controller.swift.
+///
+/// THE THREE THAT STAY are artifacts of the seeding relation itself, verified
+/// rather than assumed: `make_compound_shape` RETAINS its operands, so the
+/// wrapper group is still present in the result by construction, and
+/// `menu_lock` / `menu_hide` write the flag onto the element the path names —
+/// the wrapper — which is a different element from the leaf underneath it.
+private let seedKnown: Set<String> = [
+    "make_compound_shape.json::make_compound_shape_two_rects",
+    // The four Alt+click compound-creating variants: make_compound_shape with
+    // another operation, so the wrappers survive as the compound's operands,
+    // which the unwrap cannot reach. Same artifact as the row above; Rust's
+    // twin lists the same four (2026-10-10).
+    "boolean.json::boolean_union_compound_overlapping_rects",
+    "boolean.json::boolean_subtract_front_compound_overlapping_rects",
+    "boolean.json::boolean_intersection_compound_overlapping_rects",
+    "boolean.json::boolean_exclude_compound_overlapping_rects",
+    "menu_object_ops.json::menu_lock_two_rects",
+    "menu_object_ops.json::menu_hide_two_rects",
+    // A SELECTION artifact of the relation, MEASURED (2026-10-11): once Release
+    // reached a compound inside a selected group, the two documents' layers are
+    // equal after unwrapping, and only `selection` differs (the operands are
+    // selected inside the wrapper, and the unwrap does not remap selection
+    // paths). Mirrors Rust's KNOWN.
+    "compound_layer_actions.json::release_compound_shape_restores_its_operands",
+    // Route 4 slice 5 (2026-10-16): Scale wraps whatever is selected, so the
+    // seeded version is wrapper{group{rect}} around the same rect the plain one
+    // wraps. The seed group sits inside a LIVE element, which the unwrap cannot
+    // reach. Mirrors Rust's KNOWN (measured there, both documents printed).
+    "transform_options_actions.json::scale_options_confirm_uniform_150",
+    "transform_options_actions.json::scale_options_confirm_uniform_150_strokes_off",
+    "transform_options_actions.json::scale_options_confirm_uniform_150_corners_off_named",
+    "transform_options_actions.json::scale_options_confirm_copy_nonuniform",
+]
+
+/// Anti-vacuity floor: the number of cases the corpus can actually seed today
+/// is 22, and this sits just under it. Hand-typed on purpose — it guards a
+/// TRANSFORM, and the only oracle for "how many cases are seedable" is the
+/// seeding walk itself, so deriving it would agree with any breakage. That is
+/// the same rule check_lane_coverage.py states for which floors may be derived.
+private let seedFloor = 20
+
+/// The Swift twin of Rust's container-seeded equivalence test. See the MARK
+/// comment above for the relation and why it can see what a golden cannot.
+@Test func anOperationOnAGroupEqualsTheSameOperationOnItsMember() throws {
+    try containerSeededEquivalence(.nonBoolean)
+}
+
+/// The boolean cases of `anOperationOnAGroupEqualsTheSameOperationOnItsMember`
+/// (O96 BOOLEAN), with the KNOWN rows that are theirs.
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func anOperationOnAGroupEqualsTheSameOperationOnItsMember_boolean_subset() throws {
+    try containerSeededEquivalence(.booleanSubset)
+}
+
+private func containerSeededEquivalence(_ half: O96Half) throws {
+    var checked = 0
+    var disagreements: [String] = []
+    var seenKnown: Set<String> = []
+    // The population, read from the corpus before any action runs: every case
+    // the seeding reaches, with its wrapped setup. The O96 predicate splits it.
+    var seedable: [(key: String, name: String, tc: [String: Any], wrapped: Document)] = []
+
+    for fixture in actionFixtures {
+        let raw = readFixture("actions/\(fixture)")
+        guard let data = raw.data(using: .utf8),
+              let cases = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        else { continue }
+
+        for tc in cases {
+            guard let setupSvg = tc["setup_svg"] as? String,
+                  let selPaths = tc["selection"] as? [[Any]], !selPaths.isEmpty
+            else { continue }
+
+            let actions = tc["actions"] as? [[String: Any]] ?? []
+            let exempt = actions.contains { step in
+                guard let name = step["action"] as? String else { return false }
+                return seedExempt[name] != nil
+            }
+            if exempt { continue }
+
+            let svg = readFixture("svg/\(setupSvg)")
+
+            // EVERY selected leaf gets wrapped, not just a lone one. The Rust
+            // twin's first cut required a SINGLE target and seeded ZERO cases —
+            // the corpus is overwhelmingly two- and three-target — and only the
+            // anti-vacuity floor below stopped that being reported as a clean
+            // run. Repeating the mistake here would be free; the floor is why
+            // it would not be silent.
+            var wrapped = svgToDocument(svg)
+            var any = false
+            for raw in selPaths {
+                let path = raw.compactMap { ($0 as? NSNumber)?.intValue }
+                guard path.count == raw.count else { continue }
+                if let next = seedWrap(wrapped, at: path) { wrapped = next; any = true }
+            }
+            if !any { continue }
+            let name = tc["name"] as? String ?? "<unnamed>"
+            seedable.append((key: "\(fixture)::\(name)", name: name, tc: tc, wrapped: wrapped))
+        }
+    }
+
+    var skipped = 0
+    for (key, name, tc, wrapped) in seedable {
+        guard half.takes(name) else { skipped += 1; continue }
+        let plain = runActionModel(tc)
+        let seeded = runActionModel(tc, svgText: documentToSvg(wrapped))
+
+        checked += 1
+        let a = documentToTestJson(unwrapSeeds(plain.document))
+        let b = documentToTestJson(unwrapSeeds(seeded.document))
+        if a != b {
+            if seedKnown.contains(key) { seenKnown.insert(key) }
+            else { disagreements.append(key) }
+        }
+    }
+    half.expectCounts("anOperationOnAGroupEqualsTheSameOperationOnItsMember", seedable.map(\.name),
+                      ran: checked, skipped: skipped)
+
+    // ANTI-VACUITY. A walk that seeded nothing proves nothing and reads exactly
+    // like agreement. This floor is the only reason the Rust twin's zero-case
+    // first cut was caught, so it is not ceremony — it is the arm that has
+    // already earned its keep once.
+    // The floor is on what the seeding REACHED, run or set aside by the O96
+    // predicate; the count check above holds each half to its share.
+    #expect(
+        checked + skipped >= seedFloor,
+        """
+        only \(checked + skipped) case(s) were container-seeded, below the floor of \(seedFloor). A \
+        transform that silently applies to nothing reports no disagreements, \
+        which is indistinguishable from agreement.
+        """
+    )
+
+    // A KNOWN row that stopped disagreeing must GO — the same expiry discipline
+    // the exemption ledgers carry (check_gate_consistency.py), so that fixing
+    // one of these cannot leave a stale question standing behind it. Only the
+    // rows of the cases this half ran can be seen (O96 BOOLEAN).
+    let knownHere = seedKnown.filter { half.takes($0.components(separatedBy: "::").last ?? $0) }
+    let vanished = knownHere.subtracting(seenKnown).sorted()
+    #expect(
+        vanished.isEmpty,
+        """
+        \(vanished.count) known disagreement(s) no longer disagree — delete the \
+        rows from `seedKnown`: \(vanished.joined(separator: ", "))
+        """
+    )
+
+    #expect(
+        disagreements.isEmpty,
+        """
+        \(disagreements.count) NEW container-seeded disagreement(s) out of \
+        \(checked) seeded (\(seenKnown.count) known): an operation answered \
+        differently for a group than for its sole member, which is the shape \
+        all eight of the 2026-07-29 defects wore.
+          \(disagreements.sorted().joined(separator: "\n  "))
+        """
+    )
+}
+
+/// Inc-2 of the shared action-fixture corpus: replay each fixture's action
+/// sequence through this app's production action-dispatch seam and assert the
+/// resulting document serializes byte-identically to the Rust-authored golden.
+@Test func actionCorpus() throws {
+    try actionCorpusRun(.nonBoolean)
+}
+
+/// The boolean cases of `actionCorpus` (O96 BOOLEAN).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func actionCorpus_boolean_subset() throws {
+    try actionCorpusRun(.booleanSubset)
+}
+
+private func actionCorpusRun(_ half: O96Half) throws {
+    var population: [String] = []
+    var (ran, skipped) = (0, 0)
+    for fixture in actionFixtures {
+        let json = readFixture("actions/\(fixture)")
+        let data = json.data(using: .utf8)!
+        let tests = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+        for tc in tests {
+            let name = tc["name"] as! String
+            population.append(name)
+            guard half.takes(name) else { skipped += 1; continue }
+            assertActionTest(tc)
+            ran += 1
+        }
+    }
+    half.expectCounts("actionCorpus", population, ran: ran, skipped: skipped)
+}
 
 // MARK: - Key-resolution corpus (TESTING_STRATEGY.md §5 rec 3)
 //

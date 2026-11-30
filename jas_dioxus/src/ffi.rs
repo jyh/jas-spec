@@ -4875,9 +4875,296 @@ mod tests {
         "dialog_actions/symbol_actions.json",
     ];
 
+    /// THE ACTION CORPUS, INSIDE AN OPEN DIALOG (design
+    /// `2026-10-24-jas-DESIGN-dialog-action-corpus`), on the engine's route,
+    /// which is the Windows shell's: `test_fixtures/dialog_actions/*.json`. A
+    /// step is an action (`jas_dispatch_action`), an `open_dialog` (what a
+    /// tool's double-click or an opener action performs), a `dialog_event`
+    /// (`jas_dialog_event`, addressed by [`dialog_address_path`]), or a
+    /// `panel_menu` click (`{"panel", "address"}`: the one row of that panel's
+    /// menu the address names, sent as `{"panel", "menu_index"}`), after any
+    /// `panel_state` seed (a panel's own state, as a tile click leaves it). Then:
+    /// `expected_dialog` is the dialog open AFTER the last step (`null` for
+    /// none; `state` is a subset), `expected_state` a subset of the globals,
+    /// `expected_document` `"unchanged"` / `"changed"` against the document
+    /// as the dialog opened, `expected_data` dotted paths into `data`,
+    /// `expected_panel` a subset of a panel's own state, and `expected_json` the
+    /// pinned golden, which Swift must match.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn dialog_action_corpus_runs_on_the_engine_route() {}
+    fn dialog_action_corpus_runs_on_the_engine_route() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        dialog_action_corpus_on_the_engine_route(crate::cross_language_test::tests::O96Half::NonBoolean);
+    }
+
+    /// The boolean cases of `dialog_action_corpus_runs_on_the_engine_route`
+    /// (O96 BOOLEAN). A stub's panic aborts the process here (it crosses the ABI).
+    #[test]
+    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
+    fn dialog_action_corpus_runs_on_the_engine_route_boolean_subset() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        dialog_action_corpus_on_the_engine_route(crate::cross_language_test::tests::O96Half::BooleanSubset);
+    }
+
+    /// The runner both halves share; the caller holds the ABI counter lock.
+    fn dialog_action_corpus_on_the_engine_route(half: crate::cross_language_test::tests::O96Half) {
+        use crate::geometry::test_json::document_to_test_json;
+        let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures");
+        let root = format!("{fixtures}/dialog_actions");
+        let ws = Workspace::load().expect("workspace");
+        let mut cases = Vec::new();
+        for file in DIALOG_ACTION_FIXTURES {
+            let doc: serde_json::Value = serde_json::from_str(
+                &std::fs::read_to_string(format!("{fixtures}/{file}")).unwrap()).unwrap();
+            cases.extend(doc.as_array().cloned().unwrap_or_default());
+        }
+        // The floor: the count on the day the file was cut. A floor is a minimum.
+        assert!(cases.len() >= 6, "the dialog-action corpus holds {} case(s)", cases.len());
+        let mut failures = Vec::new();
+        let (mut ran, mut skipped) = (0, 0);
+        for tc in &cases {
+            let name = tc["name"].as_str().unwrap();
+            if !half.takes(name) {
+                skipped += 1;
+                continue;
+            }
+            ran += 1;
+            let e = engine_on(tc["setup_svg"].as_str().unwrap());
+            // `panel_state`: a panel's own state as the artist left it (a
+            // selection made by clicking tiles, which no verb sets), written
+            // over the panel's declared defaults. Swift seeds it the same way.
+            for (pid, keys) in tc.get("panel_state").and_then(|v| v.as_object()).into_iter().flatten() {
+                seed_panel(engine_of(e), &ws, pid);
+                for (k, v) in keys.as_object().into_iter().flatten() {
+                    engine_of(e).store.borrow_mut().set_panel(pid, k, v.clone());
+                }
+            }
+            // `state`: globals as an earlier session left them (the operation
+            // Repeat remembers), written before the first step. Swift the same.
+            for (k, v) in tc.get("state").and_then(|v| v.as_object()).into_iter().flatten() {
+                engine_of(e).store.borrow_mut().set(k, v.clone());
+            }
+            // `expected_document` compares against the document as the dialog
+            // OPENED (after the setup steps), never the setup file itself.
+            let mut at_open: Option<String> = None;
+            let mut step_failed = false;
+            let mut pdf_export: Option<String> = None;
+            for step in tc["actions"].as_array().unwrap() {
+                if let Some(od) = step.get("open_dialog") {
+                    let id = od["id"].as_str().unwrap();
+                    let Some(spec) = ws.dialog(id) else {
+                        failures.push(format!("{name}: no dialog {id:?} in the bundle"));
+                        step_failed = true;
+                        break;
+                    };
+                    let params = od.get("params").and_then(|p| p.as_object()).map(|m|
+                        m.iter().map(|(k, v)| (k.clone(), v.clone())).collect());
+                    let en = engine_of(e);
+                    at_open.get_or_insert_with(|| document_to_test_json(en.model.borrow().document()));
+                    let ctx = en.store.borrow().eval_context();
+                    crate::interpreter::effects::open_dialog_in(
+                        id, spec, params, None, &ctx,
+                        &mut en.store.borrow_mut(), Some(&mut *en.model.borrow_mut()));
+                } else if let Some(pm) = step.get("panel_menu") {
+                    // A panel-menu click, through the shell's own door: the ONE row
+                    // of the panel's menu whose every `address` key equals its own
+                    // (zero or two refuse by name), sent back by index.
+                    let pid = pm["panel"].as_str().unwrap_or_default();
+                    let address = pm["address"].as_object().cloned().unwrap_or_default();
+                    let hits: Vec<usize> = ws.panel_menu(pid).iter().enumerate()
+                        .filter(|(_, n)| n.is_object() && address.iter().all(|(k, v)| n.get(k) == Some(v)))
+                        .map(|(i, _)| i).collect();
+                    if hits.len() != 1 {
+                        failures.push(format!("{name}: the address {address:?} matches {} row(s) of {pid}'s menu, want exactly 1", hits.len()));
+                        step_failed = true;
+                        break;
+                    }
+                    let msg = serde_json::json!({"panel": pid, "menu_index": hits[0]}).to_string();
+                    let (reply, err) = dispatch(e, &msg);
+                    if reply.is_empty() {
+                        failures.push(format!("{name}: the panel menu refused {msg}: {err}"));
+                        step_failed = true;
+                        break;
+                    }
+                } else if let Some(pe) = step.get("panel_event") {
+                    // A panel widget's event, through the shell's own door
+                    // (`jas_panel_behavior`): the ONE static widget of the panel's
+                    // content whose every `address` key equals its own, by its id.
+                    let pid = pe["panel"].as_str().unwrap_or_default();
+                    let Some(panel) = ws.panel(pid) else {
+                        failures.push(format!("{name}: no panel {pid:?} in the bundle"));
+                        step_failed = true;
+                        break;
+                    };
+                    let address = pe["address"].as_object().cloned().unwrap_or_default();
+                    let node = dialog_address_path(&panel["content"], &address).map(|path|
+                        path.iter().fold(&panel["content"], |n, i| &n["children"][*i]).clone());
+                    let id = match node {
+                        Ok(n) => match n.get("id").and_then(|v| v.as_str()) {
+                            Some(id) => id.to_string(),
+                            None => { failures.push(format!("{name}: the addressed widget has no id")); step_failed = true; break; }
+                        },
+                        Err(why) => { failures.push(format!("{name}: {why}")); step_failed = true; break; }
+                    };
+                    let mut msg = serde_json::json!({"widget": id, "event": pe.get("event").cloned().unwrap_or(serde_json::json!("click"))});
+                    if let Some(v) = pe.get("value") { msg["value"] = v.clone(); }
+                    let (reply, err) = behave(e, pid, &msg.to_string());
+                    if reply.is_empty() && !err.contains("Unchanged") {
+                        failures.push(format!("{name}: the panel refused {msg}: {err}"));
+                        step_failed = true;
+                        break;
+                    }
+                } else if let Some(action) = step.get("action").and_then(|a| a.as_str()) {
+                    // An action through the shell's own door, so a dialog it opens
+                    // (`open_boolean_options`) resolves its params in the app's
+                    // scope, as the app does. The document is taken as it opens.
+                    let before = document_to_test_json(engine_of(e).model.borrow().document());
+                    // `panel`, when the step names one: the action runs in that
+                    // panel's scope, as its own widget runs it (a breadcrumb's).
+                    let mut msg = serde_json::json!({"action": action,
+                        "params": step.get("params").cloned().unwrap_or(serde_json::json!({}))});
+                    if let Some(pid) = step.get("panel") { msg["panel"] = pid.clone(); }
+                    let msg = msg.to_string();
+                    let (reply, err) = dispatch(e, &msg);
+                    if reply.is_empty() {
+                        failures.push(format!("{name}: the action {action} was refused: {err}"));
+                        step_failed = true;
+                        break;
+                    }
+                    if engine_of(e).store.borrow().dialog_id().is_some() {
+                        at_open.get_or_insert(before);
+                    }
+                } else if let Some(ev) = step.get("dialog_event") {
+                    let open = engine_of(e).store.borrow().dialog_id().map(str::to_string);
+                    let Some(spec) = open.as_deref().and_then(|id| ws.dialog(id)) else {
+                        failures.push(format!("{name}: a dialog_event with no dialog open ({open:?})"));
+                        step_failed = true;
+                        break;
+                    };
+                    // Addressed in the form the door walks: a `tabs` node is its strip
+                    // and its active page, in the dialog's own scope.
+                    let scope = dialog_ctx(engine_of(e), &engine_of(e).store.borrow().eval_context());
+                    let spec = crate::panel_plan::canonical_tabs(spec, &scope);
+                    let path = match dialog_address_path(&spec["content"], ev["address"].as_object().unwrap()) {
+                        Ok(p) => p,
+                        Err(why) => { failures.push(format!("{name}: {why}")); step_failed = true; break; }
+                    };
+                    let mut msg = serde_json::json!({"path": path, "event": ev["event"]});
+                    if let Some(v) = ev.get("value") { msg["value"] = v.clone(); }
+                    let msg = msg.to_string();
+                    let reply = take(unsafe { jas_dialog_event(e, msg.as_ptr(), msg.len()) });
+                    if let Some(f) = serde_json::from_str::<serde_json::Value>(&reply).ok()
+                        .and_then(|v| v["export_pdf"].as_str().map(str::to_string)) {
+                        pdf_export = Some(f);
+                    }
+                    if reply.is_empty() {
+                        let err = take(unsafe { jas_last_error_json(e) });
+                        // `Unchanged` is a run that moved nothing, not a refusal of the act.
+                        if !err.contains("Unchanged") {
+                            failures.push(format!("{name}: the dialog refused {msg}: {err}"));
+                            step_failed = true;
+                            break;
+                        }
+                    }
+                } else {
+                    failures.push(format!("{name}: a step this runner does not know: {step}"));
+                    step_failed = true;
+                    break;
+                }
+            }
+            if step_failed { unsafe { jas_engine_free(e) }; continue; }
+            // `expected_pdf_export`: a step's reply NAMED a PDF save (Print >
+            // Print's `geometry.export_pdf`), and no case names one unasked.
+            let want_pdf = tc.get("expected_pdf_export").and_then(|v| v.as_bool()).unwrap_or(false);
+            if want_pdf != pdf_export.is_some() {
+                failures.push(format!("{name}: a PDF export was named {pdf_export:?}, the corpus wants {want_pdf}"));
+            }
+            let en = engine_of(e);
+            let store = en.store.borrow();
+            match tc.get("expected_dialog") {
+                Some(serde_json::Value::Null) => if let Some(id) = store.dialog_id() {
+                    failures.push(format!("{name}: dialog {id:?} is still open, want none"));
+                },
+                Some(want) => {
+                    if store.dialog_id() != want["id"].as_str() {
+                        failures.push(format!("{name}: the open dialog is {:?}, want {}", store.dialog_id(), want["id"]));
+                    } else {
+                        let ctx = store.eval_context();
+                        for (key, value) in want.get("state").and_then(|s| s.as_object()).into_iter().flatten() {
+                            match ctx.get("dialog").and_then(|d| d.get(key)) {
+                                Some(have) if crate::cross_language_test::tests::json_value_eq(have, value) => {}
+                                have => failures.push(format!("{name}: dialog.{key} is {have:?}, the corpus pins {value}")),
+                            }
+                        }
+                    }
+                }
+                None => {}
+            }
+            for (key, value) in tc.get("expected_state").and_then(|s| s.as_object()).into_iter().flatten() {
+                let have = store.get(key);
+                if !crate::cross_language_test::tests::json_value_eq(have, value) {
+                    failures.push(format!("{name}: state.{key} is {have}, the corpus pins {value}"));
+                }
+            }
+            // `expected_data`: a dotted path into the store's `data` namespace
+            // (Brush Options writes `brush_libraries`), where an integer segment
+            // indexes an array and -1 is its last item. A path that does not
+            // resolve is a failure, never a match against null.
+            for (path, value) in tc.get("expected_data").and_then(|s| s.as_object()).into_iter().flatten() {
+                let mut cur = store.get_data_path("");
+                let mut ok = true;
+                for seg in path.split('.') {
+                    let next = match (&cur, seg.parse::<i64>()) {
+                        (serde_json::Value::Array(a), Ok(i)) => {
+                            let i = if i < 0 { a.len() as i64 + i } else { i };
+                            usize::try_from(i).ok().and_then(|i| a.get(i)).cloned()
+                        }
+                        _ => cur.get(seg).cloned(),
+                    };
+                    match next { Some(v) => cur = v, None => { ok = false; break; } }
+                }
+                if !ok {
+                    failures.push(format!("{name}: data.{path} does not resolve"));
+                } else if !crate::cross_language_test::tests::json_value_eq(&cur, value) {
+                    failures.push(format!("{name}: data.{path} is {cur}, the corpus pins {value}"));
+                }
+            }
+            // `expected_panel`: a subset of a panel's own state after the last
+            // step. A key the panel does not hold is a failure, never a null.
+            for (pid, keys) in tc.get("expected_panel").and_then(|v| v.as_object()).into_iter().flatten() {
+                for (key, value) in keys.as_object().into_iter().flatten() {
+                    let have = store.get_panel(pid, key);
+                    if have.is_null() || !crate::cross_language_test::tests::json_value_eq(have, value) {
+                        failures.push(format!("{name}: panel {pid}.{key} is {have}, the corpus pins {value}"));
+                    }
+                }
+            }
+            drop(store);
+            let after = document_to_test_json(en.model.borrow().document());
+            let before = at_open.unwrap_or_default();
+            match tc.get("expected_document").and_then(|v| v.as_str()) {
+                Some(_) if before.is_empty() =>
+                    failures.push(format!("{name}: expected_document needs an open_dialog step to compare from")),
+                Some("unchanged") if after != before =>
+                    failures.push(format!("{name}: the document changed, want unchanged:\n{after}")),
+                Some("changed") if after == before =>
+                    failures.push(format!("{name}: the document is unchanged, want changed")),
+                Some("unchanged") | Some("changed") | None => {}
+                Some(other) => failures.push(format!("{name}: expected_document {other:?} is neither unchanged nor changed")),
+            }
+            if let Some(file) = tc.get("expected_json").and_then(|v| v.as_str()) {
+                match std::fs::read_to_string(format!("{root}/{file}")) {
+                    Ok(want) if want.trim() == after => {}
+                    Ok(_) => failures.push(format!("{name}: canonical JSON mismatch against {file}; ACTUAL:\n{after}")),
+                    Err(_) => failures.push(format!("{name}: no golden {file}; ACTUAL:\n{after}")),
+                }
+            }
+            unsafe { jas_engine_free(e) };
+        }
+        assert!(failures.is_empty(), "{} failure(s) over {} case(s):\n{}",
+            failures.len(), ran, failures.join("\n"));
+        half.assert_counts("dialog_action_corpus_runs_on_the_engine_route",
+                           cases.iter().map(|tc| tc["name"].as_str().unwrap()), ran, skipped);
+    }
 
     /// THE DIALOG DOOR, the shell's one non-YAML act: Escape or the window's
     /// close box. `jas_dialog_dismiss` closes the open dialog as `close_dialog`

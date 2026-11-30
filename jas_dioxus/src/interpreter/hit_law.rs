@@ -299,9 +299,51 @@ pub fn deep_hit(
 
 #[cfg(test)]
 mod tests {
+    use crate::cross_language_test::tests::O96Half;
+    use crate::geometry::test_json::test_json_to_document;
+    use crate::interpreter::doc_primitives::{hit_test, hit_test_deep, register_document};
+    use crate::interpreter::expr_types::Value;
+
+    /// Replays `test_fixtures/algorithms/painted_hit.json`, the corpus the
+    /// reference writes from its hand-derived expectations
+    /// (`workspace_interpreter/tests/test_hit_law.py`).
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn the_shared_painted_hit_corpus() {}
+    fn the_shared_painted_hit_corpus() {
+        painted_hit_corpus(O96Half::NonBoolean);
+    }
+
+    /// The boolean rows of `the_shared_painted_hit_corpus` (O96 BOOLEAN).
+    #[test]
+    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
+    fn the_shared_painted_hit_corpus_boolean_subset() {
+        painted_hit_corpus(O96Half::BooleanSubset);
+    }
+
+    fn painted_hit_corpus(half: O96Half) {
+        let text = std::fs::read_to_string("../test_fixtures/algorithms/painted_hit.json")
+            .expect("painted_hit.json");
+        let corpus: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let cases = corpus["cases"].as_array().unwrap();
+        // Anti-vacuity: the corpus is the reference's 49 rows (a floor).
+        assert!(cases.len() >= 49, "corpus has {} rows", cases.len());
+        let mut failures = Vec::new();
+        half.run_each("the_shared_painted_hit_corpus", cases, |c| c["name"].as_str().unwrap(), |case| {
+            let doc = test_json_to_document(&case["document"].to_string());
+            let (x, y) = (case["x"].as_f64().unwrap(), case["y"].as_f64().unwrap());
+            let got = {
+                let _g = register_document(doc);
+                if case["deep"].as_bool().unwrap() { hit_test_deep(x, y) } else { hit_test(x, y) }
+            };
+            let expect = match case["expect"].as_array() {
+                None => Value::Null,
+                Some(p) => Value::Path(p.iter().map(|v| v.as_u64().unwrap() as usize).collect()),
+            };
+            if got != expect {
+                failures.push(format!("{}: got {:?}, law says {:?}", case["name"], got, expect));
+            }
+        });
+        assert!(failures.is_empty(), "{} of {} rows:\n{}", failures.len(), cases.len(), failures.join("\n"));
+    }
 
     #[test]
     #[ignore = "excised for O96 BOOLEAN"]

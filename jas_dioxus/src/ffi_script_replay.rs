@@ -27,6 +27,7 @@ use crate::ffi_pointer::{
     jas_pointer_event, jas_set_tool, KIND_MOVE, KIND_PRESS, KIND_RELEASE, MOD_ALT, MOD_DRAGGING,
     MOD_SHIFT, TOOL_IDS,
 };
+use crate::cross_language_test::tests::O96Half;
 use serde_json::Value;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures");
@@ -296,8 +297,50 @@ fn a_stroke_commit_on_a_widget_the_selection_disables_is_refused() {
 }
 
 #[test]
-#[ignore = "excised for O96 BOOLEAN"]
-fn every_input_script_replays_through_the_engine_to_its_expected_read_back() {}
+fn every_input_script_replays_through_the_engine_to_its_expected_read_back() {
+    // The ABI's counters are process-wide; the tests that read them serialise
+    // on this lock, so every other ABI caller holds it too.
+    let _counters = crate::ffi_instr::test_lock::lock();
+    input_scripts_replay(O96Half::NonBoolean);
+}
+
+/// The boolean scripts of
+/// `every_input_script_replays_through_the_engine_to_its_expected_read_back`
+/// (O96 BOOLEAN). A stub's panic aborts the process here (it crosses the ABI).
+#[test]
+#[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
+fn every_input_script_replays_through_the_engine_to_its_expected_read_back_boolean_subset() {
+    let _counters = crate::ffi_instr::test_lock::lock();
+    input_scripts_replay(O96Half::BooleanSubset);
+}
+
+/// The runner both halves share; the caller holds the ABI counter lock.
+fn input_scripts_replay(half: O96Half) {
+    let files = script_files();
+    assert!(files.iter().any(|f| f == "align.left.json"), "the population lacks a panel script: {files:?}");
+    assert!(files.iter().any(|f| f == "shortcut.undo.json"), "the population lacks a key script: {files:?}");
+    let mut wrong = vec![];
+    let (mut ran, mut skipped) = (0, 0);
+    for f in &files {
+        if !half.takes(f) {
+            skipped += 1;
+            continue;
+        }
+        ran += 1;
+        let script: Value = serde_json::from_str(&read(&format!("input_scripts/{f}"))).unwrap();
+        let expected = read(&format!("input_scripts/{}", script["expected_json"].as_str().unwrap()));
+        match replay(&script)
+            .and_then(|got| set_aside_the_opens_artboard(&got, expected.trim()))
+            .and_then(|got| accept_minted_ids(&got, expected.trim())) {
+            Ok(actual) if actual == expected.trim() => {}
+            Ok(actual) => wrong.push(format!("{f}: the engine read back\n{actual}\nnot\n{}", expected.trim())),
+            Err(why) => wrong.push(why),
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} scripts:\n{}", wrong.len(), ran, wrong.join("\n\n"));
+    half.assert_counts("every_input_script_replays_through_the_engine_to_its_expected_read_back",
+                       files.iter().map(String::as_str), ran, skipped);
+}
 
 /// The single Text element of a script's document, by depth-first walk. A
 /// setup holding none, or more than one, is refused by name: this arm is about

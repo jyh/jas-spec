@@ -25,6 +25,7 @@ use crate::geometry::element::{
 };
 use crate::painter::recording::RecordingPainter;
 use crate::painter::Painter;
+use crate::cross_language_test::tests::O96Half;
 use std::rc::Rc;
 
 // ---------------------------------------------------------------------------
@@ -394,13 +395,50 @@ fn regenerate_reference_goldens() {
     }
 }
 
+/// Every reference document serializes to exactly its committed golden.
 #[test]
-#[ignore = "excised for O96 BOOLEAN"]
-fn reference_docs_match_goldens() {}
+fn reference_docs_match_goldens() {
+    reference_docs_match(O96Half::NonBoolean);
+}
 
+/// The boolean documents of `reference_docs_match_goldens` (O96 BOOLEAN).
 #[test]
-#[ignore = "excised for O96 BOOLEAN"]
-fn reference_docs_are_deterministic() {}
+#[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
+fn reference_docs_match_goldens_boolean_subset() {
+    reference_docs_match(O96Half::BooleanSubset);
+}
+
+fn reference_docs_match(half: O96Half) {
+    half.run_each("reference_docs_match_goldens", &reference_docs(), |(n, _)| n, |(name, doc)| {
+        let json = render_doc(doc);
+        let golden = std::fs::read_to_string(golden_path(name))
+            .unwrap_or_else(|_| panic!("missing golden {name}; run regenerate_reference_goldens"));
+        assert_eq!(
+            json.trim(),
+            golden.trim(),
+            "reference doc {name} diverged from its committed golden.\n--- got ---\n{json}\n--- end ---"
+        );
+    });
+}
+
+/// The render is deterministic (no emitter nondeterminism).
+#[test]
+fn reference_docs_are_deterministic() {
+    reference_docs_deterministic(O96Half::NonBoolean);
+}
+
+/// The boolean documents of `reference_docs_are_deterministic` (O96 BOOLEAN).
+#[test]
+#[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
+fn reference_docs_are_deterministic_boolean_subset() {
+    reference_docs_deterministic(O96Half::BooleanSubset);
+}
+
+fn reference_docs_deterministic(half: O96Half) {
+    half.run_each("reference_docs_are_deterministic", &reference_docs(), |(n, _)| n, |(name, doc)| {
+        assert_eq!(render_doc(doc), render_doc(doc), "{name} nondeterministic");
+    });
+}
 
 // ---------------------------------------------------------------------------
 // Capability router + the byte-identical Line helper

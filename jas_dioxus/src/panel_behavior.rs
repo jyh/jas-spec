@@ -1457,9 +1457,66 @@ mod tests {
     #[ignore = "excised for O96 BOOLEAN"]
     fn the_engine_host_applies_the_boolean_options_the_store_holds() {}
 
+    /// A behavior's `condition` routes on the event's modifiers. layers.yaml
+    /// gives the eye button (`lp_eye`, a row of the tree's `foreach`, so it is
+    /// addressed by path) two click behaviors split on `event.alt`: a plain
+    /// click CYCLES the row's visibility (preview -> outline), an alt click
+    /// SOLOS it (its sibling goes invisible). The routing is witnessed by WHAT
+    /// HAPPENS: a runner that ignored `condition` would run both behaviors and
+    /// leave neither picture.
+    ///
+    /// O96 BOOLEAN: until the excision this arm drove boolean.yaml's Union
+    /// button (a plain click unions, an alt click makes a live compound shape);
+    /// the eye button is the YAML's non-boolean pair split on the same modifier.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_behavior_condition_routes_on_the_event_modifiers() {}
+    fn a_behavior_condition_routes_on_the_event_modifiers() {
+        use crate::geometry::element::{Element, Visibility};
+        use crate::panel_scope::{engine_scope, PanelState};
+        let ws = Workspace::load().expect("workspace loads");
+        let panel = "layers_panel_content";
+        let spec = ws.panel(panel).expect("the layers panel");
+        let visibility = |m: &Model| match &m.document().layers[0] {
+            Element::Layer(l) => l.children.iter().map(|c| c.common().visibility).collect::<Vec<_>>(),
+            _ => vec![],
+        };
+        // The plan path of `widget` in the `foreach` row whose `node.path` is
+        // `row`: child indices down to the foreach, the row, then child indices
+        // inside the row's template.
+        fn path_to(node: &Value, widget: &str, row: &Value, scope: &Value) -> Option<Vec<usize>> {
+            if node.get("id").and_then(Value::as_str) == Some(widget) {
+                return Some(vec![]);
+            }
+            if let Some(rows) = crate::interpreter::foreach::row_scopes(node, scope) {
+                let i = rows.iter().position(|r| &r["node"]["path"] == row)?;
+                let mut p = vec![i];
+                p.extend(path_to(&node["do"], widget, row, &rows[i])?);
+                return Some(p);
+            }
+            for (i, child) in node.get("children").and_then(Value::as_array).into_iter().flatten().enumerate() {
+                if let Some(rest) = path_to(child, widget, row, scope) {
+                    return Some([vec![i], rest].concat());
+                }
+            }
+            None
+        }
+        let preview = Visibility::Preview;
+        for (alt, want) in [(false, [Visibility::Outline, preview]), (true, [preview, Visibility::Invisible])] {
+            let mut model = misaligned(&[]);
+            assert_eq!(visibility(&model), [preview, preview], "the control: both rows start visible");
+            let mut store = StateStore::new();
+            let scope = engine_scope(&PanelState::default(), &store, &model, panel);
+            let path = path_to(&spec["content"], "lp_eye", &json!([0, 0]), &scope)
+                .expect("the eye button of the first rect's row");
+            let ev = parse_event(&json!({"path": path, "event": "click", "alt": alt})).unwrap();
+            let r = run_widget_behavior(panel, spec, &ev, &scope, &mut store, &mut model,
+                                        ws.actions(), ws.dialogs(), &mut EngineHost::default());
+            assert!(r.is_ok(), "alt={alt}: {r:?}");
+            assert_eq!(visibility(&model), want, "alt={alt}: the wrong behavior ran");
+            assert!(!model.in_txn(), "alt={alt}: a transaction was left open");
+            model.undo();
+            assert_eq!(visibility(&model), [preview, preview], "alt={alt}: one undo restores both rows");
+        }
+    }
 
     #[test]
     fn an_event_parses_with_its_defaults_and_refuses_without_a_widget() {
@@ -1478,9 +1535,27 @@ mod tests {
                    Err(Refusal { class: "BadJson", detail: String::new() }));
     }
 
+    /// O96 BOOLEAN: the arm's two Boolean keys are gone. `boolean_union` sat in
+    /// the CLAIMED list from W2b-13 and `make_compound_shape` in the declined
+    /// list; the excision unhosts the whole Boolean panel, so neither says
+    /// anything about the snapshot, the align keys or the declining.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn the_engine_host_runs_a_snapshot_and_the_align_keys_and_declines_the_rest() {}
+    fn the_engine_host_runs_a_snapshot_and_the_align_keys_and_declines_the_rest() {
+        let mut host = EngineHost::default();
+        let mut store = StateStore::new();
+        let mut model = misaligned(&[0, 1]);
+        assert!(host.run("snapshot", &Value::Null, &mut store, Some(&mut model)));
+        assert!(model.in_txn(), "snapshot opens the transaction, as the web path's does");
+        assert!(host.run("align_left", &json!(true), &mut store, Some(&mut model)));
+        model.commit_txn();
+        assert!(model.can_undo(), "the align move landed in the transaction");
+        for declined in ["set", "doc.snapshot", "zz_planted"] {
+            assert!(!host.run(declined, &Value::Null, &mut store, Some(&mut model)),
+                    "the engine host claimed {declined}");
+            assert_eq!(host.refuse(declined, &Value::Null), None,
+                       "the engine host refused {declined}");
+        }
+    }
 
     /// THE DIALOG DOOR (it replaces A12, which refused `open_dialog` by name):
     /// the engine host neither refuses nor claims `open_dialog`, in either of

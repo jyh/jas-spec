@@ -7,6 +7,65 @@ import Foundation
 // test_fixtures/algorithms/painted_hit.json, whose expectations the
 // reference writes by hand (workspace_interpreter/tests/test_hit_law.py).
 
-@Test(.disabled("excised for O96 BOOLEAN")) func theSharedPaintedHitCorpus() {}
+private func paintedHitCorpus() -> [[String: Any]] {
+    let thisFile = #filePath
+    let jasSwiftDir = (((thisFile as NSString).deletingLastPathComponent as NSString)
+        .deletingLastPathComponent as NSString).deletingLastPathComponent
+    let path = ((jasSwiftDir as NSString)
+        .appendingPathComponent("../test_fixtures/algorithms/painted_hit.json") as NSString)
+        .standardizingPath
+    guard let data = FileManager.default.contents(atPath: path),
+          let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          let cases = obj["cases"] as? [[String: Any]] else {
+        Issue.record("cannot read \(path)")
+        return []
+    }
+    return cases
+}
+
+@Test func theSharedPaintedHitCorpus() throws {
+    try paintedHitCorpusRun(.nonBoolean)
+}
+
+/// The boolean rows of `theSharedPaintedHitCorpus` (O96 BOOLEAN).
+@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+func theSharedPaintedHitCorpus_boolean_subset() throws {
+    try paintedHitCorpusRun(.booleanSubset)
+}
+
+private func paintedHitCorpusRun(_ half: O96Half) throws {
+    let cases = paintedHitCorpus()
+    // Anti-vacuity: the corpus is the reference's 49 rows (a floor).
+    #expect(cases.count >= 49, "corpus has \(cases.count) rows")
+    var failures: [String] = []
+    var (ran, skipped) = (0, 0)
+    for c in cases {
+        guard half.takes(c["name"] as? String ?? "?") else { skipped += 1; continue }
+        ran += 1
+        let docData = try JSONSerialization.data(withJSONObject: c["document"]!)
+        let doc = testJsonToDocument(String(data: docData, encoding: .utf8)!)
+        let x = (c["x"] as! NSNumber).doubleValue
+        let y = (c["y"] as! NSNumber).doubleValue
+        let deep = (c["deep"] as! NSNumber).boolValue
+        let got: Value
+        do {
+            let handle = registerDocument(doc)
+            got = deep ? docHitTestDeep(x, y) : docHitTest(x, y)
+            _ = handle
+        }
+        let expect: Value
+        if let p = c["expect"] as? [NSNumber] {
+            expect = .path(p.map { $0.intValue })
+        } else {
+            expect = .null
+        }
+        if got != expect {
+            failures.append("\(c["name"] ?? "?"): got \(got), law says \(expect)")
+        }
+    }
+    #expect(failures.isEmpty, "\(failures.count) of \(ran) rows:\n\(failures.joined(separator: "\n"))")
+    half.expectCounts("theSharedPaintedHitCorpus", cases.map { $0["name"] as? String ?? "?" },
+                      ran: ran, skipped: skipped)
+}
 
 @Test(.disabled("excised for O96 BOOLEAN")) func aCompoundShapeHitsItsEvaluatedArea() {}
