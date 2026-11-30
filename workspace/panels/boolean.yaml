@@ -53,17 +53,23 @@ init:
   last_operation: "state.last_boolean_op"
 
 menu:
+  # Enable rules: the Boolean interaction spec S2 §2 (DECISION, A14 and A15), stated here
+  # so that every port reads them from the YAML. An item without enabled_when is always enabled.
   - label: "Repeat Boolean Operation"
     action: repeat_boolean_operation
+    enabled_when: "state.last_boolean_op != null and active_document.selection_count >= 2"
   - label: "Boolean Options…"
     action: open_boolean_options
   - separator
   - label: "Make Compound Shape"
     action: make_compound_shape
+    enabled_when: "active_document.selection_count >= 2"
   - label: "Release Compound Shape"
     action: release_compound_shape
+    enabled_when: "active_document.selection_has_compound_shape"
   - label: "Expand Compound Shape"
     action: expand_compound_shape
+    enabled_when: "active_document.selection_has_compound_shape"
   - separator
   - label: "Reset Panel"
     action: reset_boolean_panel

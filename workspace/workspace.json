@@ -12479,7 +12479,8 @@
       "menu": [
         {
           "label": "Repeat Boolean Operation",
-          "action": "repeat_boolean_operation"
+          "action": "repeat_boolean_operation",
+          "enabled_when": "state.last_boolean_op != null and active_document.selection_count >= 2"
         },
         {
           "label": "Boolean Options\u2026",
@@ -12488,15 +12489,18 @@
         "separator",
         {
           "label": "Make Compound Shape",
-          "action": "make_compound_shape"
+          "action": "make_compound_shape",
+          "enabled_when": "active_document.selection_count >= 2"
         },
         {
           "label": "Release Compound Shape",
-          "action": "release_compound_shape"
+          "action": "release_compound_shape",
+          "enabled_when": "active_document.selection_has_compound_shape"
         },
         {
           "label": "Expand Compound Shape",
-          "action": "expand_compound_shape"
+          "action": "expand_compound_shape",
+          "enabled_when": "active_document.selection_has_compound_shape"
         },
         "separator",
         {
