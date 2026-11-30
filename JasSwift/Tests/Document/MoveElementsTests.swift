@@ -376,6 +376,73 @@ import Foundation
                 "the root and the descendant that travelled inside it, each by identity")
     }
 
+    // MARK: - ERRATUM 4: the DOCUMENT selection keeps its elements (S2-16, G20)
+
+    /// `ElementSelection`'s `==` compares paths only, so the entries are
+    /// compared as (path, kind) pairs to show every other field is unchanged.
+    private static func entries(_ d: Document) -> [String] {
+        d.selection.map { "\($0.path) \($0.kind)" }
+    }
+
+    @Test func aSelectedElementNotMovedStaysSelectedAtItsShiftedPath() throws {
+        // r20 [0,1] is selected and NOT moved; r0 [0,0] leaves layer 0, so r20
+        // shifts to [0,0]. Its kind (a partial CP set) is unchanged, and the
+        // moved r0 does not become selected.
+        let d = Self.doc().replacing(selection: [.partial([0, 1], [2, 3])])
+        let out = try Self.moved(MoveElements.apply(d, paths: [[0, 0]], targetParent: [1], index: 1))
+        #expect(out.document.getElement([0, 0]) == Self.rect(20))
+        #expect(out.document.selection.map(\.path) == [[0, 0]])
+        #expect(out.document.selection.map(\.kind) == [SelectionKind.partial(SortedCps([2, 3]))])
+    }
+
+    @Test func aSelectedMovedElementStaysSelectedAtItsNewPath() throws {
+        // r0 [0,0] is selected and moved to layer 1's top: [1,1]. The shifted
+        // siblings and r60 below the insertion point do not become selected.
+        let d = Self.doc().replacing(selection: [.all([0, 0])])
+        let out = try Self.moved(MoveElements.apply(d, paths: [[0, 0]], targetParent: [1], index: 1))
+        #expect(out.document.getElement([1, 1]) == Self.rect(0))
+        #expect(out.document.selection.map(\.path) == [[1, 1]])
+        #expect(out.document.selection.map(\.kind) == [SelectionKind.all])
+    }
+
+    @Test func theDocumentSelectionGainsAndLosesNothing() throws {
+        // Two selected, one of them moved, one not; another moved element is
+        // not selected. Same members by identity, at their new paths.
+        let d = Self.doc().replacing(selection: [.all([0, 1]), .all([0, 2, 0])])
+        let out = try Self.moved(MoveElements.apply(d, paths: [[0, 0], [0, 2]], targetParent: [1], index: 0))
+        // L0 = [r20], L1 = [r0, G[r40], r60].
+        #expect(out.document.selection.count == 2)
+        #expect(Set(out.document.selection.map(\.path)) == Set([[0, 0], [1, 1, 0]]))
+        #expect(out.document.getElement([0, 0]) == Self.rect(20))
+        #expect(out.document.getElement([1, 1, 0]) == Self.rect(40))
+        #expect(out.document.selection.allSatisfy { $0.kind == .all })
+    }
+
+    @Test func aRefusedMoveLeavesTheDocumentSelectionUnchanged() {
+        let m = Self.model(Self.doc().replacing(selection: [.partial([0, 1], [1]), .all([1, 0])]))
+        let before = Self.entries(m.document)
+        m.beginTxn()
+        let err = opApply(m, Controller(model: m),
+                          ["op": "move_elements", "paths": [[0, 2]], "target_parent": [0, 2], "index": 0])
+        m.commitTxn()
+        #expect(err == nil, "into_itself_or_descendant is a refusal, not an error")
+        #expect(Self.entries(m.document) == before)
+        #expect(m.journal.isEmpty)
+    }
+
+    @Test func theActionKeepsTheDocumentSelectionApartFromThePanelSelection() {
+        // The panel selection (what is dragged) is r0; the canvas selection is
+        // r20. After the drop r20 is still the only canvas-selected element.
+        let m = Self.model(Self.doc().replacing(selection: [.all([0, 1])]))
+        Self.setSelection(m, [[0, 0]])
+        LayersPanel.dispatchYamlAction("move_elements", model: m,
+                                       params: ["target_parent": [1], "index": 1])
+        #expect(m.document.layers[1].children == [Self.rect(60), Self.rect(0)])
+        #expect(layersPanelSelection(model: m) == [[1, 1]])
+        #expect(m.document.selection.map(\.path) == [[0, 0]])
+        #expect(m.document.selection.map(\.kind) == [SelectionKind.all])
+    }
+
     @Test func everyStoredPanelPathIsRemapped() {
         let m = Self.model()
         Self.setSelection(m, [[0, 0]])

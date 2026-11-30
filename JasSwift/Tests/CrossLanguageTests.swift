@@ -1227,13 +1227,38 @@ private func transformedCanonicalDocument() -> Document {
                             named: ["moving_an_element_with_its_descendant_moves_only_the_root"])
 }
 
-/// The file holds exactly the four cases claimed above, so a case added to
+/// ERRATUM 4 (decision S2-16, G20): the DOCUMENT selection keeps its elements,
+/// each by identity, at their new paths; nothing is added or removed. A
+/// selected element that is NOT moved shifts with the move and stays selected.
+@Test func operationMoveElementsSelectedElementNotMoved() throws {
+    try runOperationFixture("move_elements.json",
+                            named: ["a_selected_element_not_moved_stays_selected_at_its_shifted_path"])
+}
+
+/// ERRATUM 4: a selected element that IS moved stays selected at its new path.
+@Test func operationMoveElementsSelectedElementMoved() throws {
+    try runOperationFixture("move_elements.json",
+                            named: ["a_selected_moved_element_stays_selected_at_its_new_path"])
+}
+
+/// ERRATUM 4: a move a validity rule refuses leaves the document selection
+/// unchanged.
+@Test func operationMoveElementsRefusedKeepsTheSelection() throws {
+    try runOperationFixture("move_elements.json",
+                            named: ["a_refused_move_leaves_the_document_selection_unchanged"])
+}
+
+/// The file holds exactly the seven cases claimed above, so a case added to
 /// it later cannot go unclaimed by this port.
 @Test func operationMoveElementsEveryCaseIsClaimed() throws {
     let tests = try JSONSerialization.jsonObject(with: Data(readFixture("operations/move_elements.json").utf8))
         as! [[String: Any]]
     #expect(tests.compactMap { $0["name"] as? String }.sorted()
-            == ["a_move_refused_by_a_rule_changes_nothing", "an_empty_move_is_a_no_op",
+            == ["a_move_refused_by_a_rule_changes_nothing",
+                "a_refused_move_leaves_the_document_selection_unchanged",
+                "a_selected_element_not_moved_stays_selected_at_its_shifted_path",
+                "a_selected_moved_element_stays_selected_at_its_new_path",
+                "an_empty_move_is_a_no_op",
                 "moving_a_leaf_to_the_top_of_its_layer",
                 "moving_an_element_with_its_descendant_moves_only_the_root"])
 }

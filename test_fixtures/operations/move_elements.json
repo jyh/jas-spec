@@ -52,5 +52,48 @@
       {"name": "move_elements", "ops": [{"op": "move_elements", "paths": [[0, 1, 1], [0, 1]], "target_parent": [0], "index": 0}]}
     ],
     "expected_json": "move_elements_an_element_with_its_descendant_expected.json"
+  },
+  {
+    "_doc": [
+      "ERRATUM 4 (decision S2-16, G20): the DOCUMENT selection keeps its elements, each by identity, at their new paths;",
+      "nothing is added to it and nothing removed. The blue rect [0,1] is selected on the canvas and is NOT moved; the red",
+      "rect [0,0] (not selected) goes on top of it, so blue shifts to [0,0]. The selection names blue at [0,0], its kind",
+      "unchanged, and red does not become selected. The document is the swap of moving_a_leaf_to_the_top_of_its_layer."
+    ],
+    "name": "a_selected_element_not_moved_stays_selected_at_its_shifted_path",
+    "setup_svg": "two_rects.svg",
+    "txns": [
+      {"name": "select_element", "ops": [{"op": "select_element", "path": [0, 1]}]},
+      {"name": "move_elements", "ops": [{"op": "move_elements", "paths": [[0, 0]], "target_parent": [0], "index": 1}]}
+    ],
+    "expected_json": "move_elements_selected_element_not_moved_expected.json"
+  },
+  {
+    "_doc": [
+      "ERRATUM 4: a selected element that IS moved stays selected at its new path. The red rect [0,0] is selected on the",
+      "canvas and moved on top of its sibling, landing at [0,1]; the selection names it there, its kind unchanged, and",
+      "the blue rect (shifted to [0,0], never selected) does not become selected."
+    ],
+    "name": "a_selected_moved_element_stays_selected_at_its_new_path",
+    "setup_svg": "two_rects.svg",
+    "txns": [
+      {"name": "select_element", "ops": [{"op": "select_element", "path": [0, 0]}]},
+      {"name": "move_elements", "ops": [{"op": "move_elements", "paths": [[0, 0]], "target_parent": [0], "index": 1}]}
+    ],
+    "expected_json": "move_elements_selected_element_moved_expected.json"
+  },
+  {
+    "_doc": [
+      "ERRATUM 4: a move a validity rule refuses changes nothing, so the document selection is unchanged. The blue rect",
+      "[0,1] is selected on the canvas; the layer [0] dropped into itself fails rule 1, into_itself_or_descendant. The",
+      "document is the setup with blue still selected at [0,1]."
+    ],
+    "name": "a_refused_move_leaves_the_document_selection_unchanged",
+    "setup_svg": "two_rects.svg",
+    "txns": [
+      {"name": "select_element", "ops": [{"op": "select_element", "path": [0, 1]}]},
+      {"name": "move_elements", "ops": [{"op": "move_elements", "paths": [[0]], "target_parent": [0], "index": 0}]}
+    ],
+    "expected_json": "move_elements_refused_keeps_selection_expected.json"
   }
 ]

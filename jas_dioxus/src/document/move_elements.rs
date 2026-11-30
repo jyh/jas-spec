@@ -909,6 +909,80 @@ mod tests {
         assert_eq!(out.selected_layer, 0, "the target layer is still L2");
     }
 
+    /// The document selection as (path, kind) pairs, sorted by path: ERRATUM 4
+    /// names the selection's members and their fields, not their order.
+    fn doc_selection(d: &Document) -> Vec<(ElementPath, crate::document::document::SelectionKind)> {
+        let mut out: Vec<_> = d.selection.iter().map(|es| (es.path.clone(), es.kind.clone())).collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// ERRATUM 4 (S2-16, G20): selected elements that are NOT moved stay
+    /// selected, each at its new path when the move shifts it, every other
+    /// field unchanged; the moved element, not selected, does not become
+    /// selected.
+    #[test]
+    fn erratum4_a_selected_bystander_is_kept_at_its_shifted_path() {
+        use crate::document::document::SelectionKind;
+        let mut d = doc();
+        // d [0,2] whole; e [1,0] with two control points.
+        d.selection = vec![ElementSelection::all(vec![0, 2]), ElementSelection::partial(vec![1, 0], [0, 2])];
+        let mut m = model_of(d);
+        // `a` (not selected) to the bottom of L2: d shifts up in L1, e up in L2.
+        mv(&mut m, json!([[0, 0]]), json!([1]), 0).unwrap();
+        let out = m.document();
+        assert_eq!(tree(out), "L1[G[b c] d] L2[a e]");
+        let sel = doc_selection(out);
+        assert_eq!(sel.len(), 2, "nothing added, nothing removed");
+        assert_eq!(sel[0], (vec![0, 1], SelectionKind::All));
+        assert_eq!(sel[1].0, vec![1, 1]);
+        assert_eq!(sel[1].1, ElementSelection::partial(vec![], [0, 2]).kind, "the entry's kind is unchanged");
+        assert_eq!(name_at(out, &sel[0].0), "d");
+        assert_eq!(name_at(out, &sel[1].0), "e");
+        assert!(!out.selection.iter().any(|es| name_at(out, &es.path) == "a"), "the moved `a` is not selected");
+    }
+
+    /// ERRATUM 4: a selected element that IS moved stays selected at its new
+    /// path with its kind unchanged; a selected descendant that travels
+    /// inside a moved root follows it; a moved element that was not selected
+    /// (G) does not become selected, and an unmoved unselected one (d) stays
+    /// unselected.
+    #[test]
+    fn erratum4_a_selected_moved_element_follows_and_nothing_is_added() {
+        use crate::document::document::SelectionKind;
+        let mut d = doc();
+        d.selection = vec![ElementSelection::partial(vec![0, 0], [1]), ElementSelection::all(vec![0, 1, 1])];
+        let mut m = model_of(d);
+        // `a` and G (G not selected on the canvas) into L2 above `e`.
+        mv(&mut m, json!([[0, 0], [0, 1]]), json!([1]), 1).unwrap();
+        let out = m.document();
+        assert_eq!(tree(out), "L1[d] L2[e a G[b c]]");
+        let sel = doc_selection(out);
+        assert_eq!(sel.len(), 2, "nothing added, nothing removed");
+        assert_eq!(sel[0].0, vec![1, 1]);
+        assert_eq!(sel[0].1, ElementSelection::partial(vec![], [1]).kind, "the entry's kind is unchanged");
+        assert_eq!(sel[1], (vec![1, 2, 1], SelectionKind::All));
+        assert_eq!(name_at(out, &sel[0].0), "a");
+        assert_eq!(name_at(out, &sel[1].0), "c");
+    }
+
+    /// ERRATUM 4: a move a validity rule refuses changes nothing, so the
+    /// document selection is exactly what it was (paths and kinds).
+    #[test]
+    fn erratum4_a_refused_move_leaves_the_document_selection_unchanged() {
+        let mut d = doc();
+        d.selection = vec![ElementSelection::partial(vec![0, 1, 0], [0]), ElementSelection::all(vec![1, 0])];
+        let before = doc_selection(&d);
+        let mut m = model_of(d);
+        // Rule 1: L1 into its own child G.
+        assert_eq!(mv(&mut m, json!([[0]]), json!([0, 1]), 0), Ok(()));
+        assert_eq!(tree(m.document()), tree(&doc()));
+        assert_eq!(doc_selection(m.document()), before);
+        // Rule 3: a leaf to the root.
+        assert_eq!(mv(&mut m, json!([[0, 0]]), json!([]), 0), Ok(()));
+        assert_eq!(doc_selection(m.document()), before);
+    }
+
     #[test]
     fn panel_values_are_remapped_in_their_stored_form() {
         let d = doc();
