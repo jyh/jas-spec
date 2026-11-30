@@ -281,83 +281,11 @@ private func expectOnlyChanged<T>(_ before: T, _ after: T,
 
 // MARK: - the compound-shape lifecycle
 
-private func overlappingRects() -> [Element] {
-    [.rect(Rect(x: 0, y: 0, width: 20, height: 20, id: "alpha")),
-     .rect(Rect(x: 10, y: 0, width: 20, height: 20, id: "beta"))]
-}
+@Test(.disabled("excised for O96 BOOLEAN")) func makeCompoundShapePreservesEveryFieldOfTheEnclosingLayer() {}
 
-@Test func makeCompoundShapePreservesEveryFieldOfTheEnclosingLayer() {
-    let doc = fullyPopulatedDocument(
-        children: overlappingRects(),
-        selection: [ElementSelection.all([1, 0]), ElementSelection.all([1, 1])])
-    let model = Model(document: doc)
-    Controller(model: model).makeCompoundShape()
-    let after = model.document
+@Test(.disabled("excised for O96 BOOLEAN")) func releaseCompoundShapePreservesEveryFieldOfTheEnclosingLayer() {}
 
-    // GEOMETRY-VALUE pairing: one live compound now holds both operands.
-    #expect(stageLayer(after).children.count == 1)
-    guard case .live(.compoundShape(let cs)) = after.getElement([1, 0]) else {
-        Issue.record("the wrapper is not a compound shape"); return
-    }
-    #expect(cs.operands.count == 2)
-    guard case .rect(let r0) = cs.operands[0] else {
-        Issue.record("operand is not a Rect"); return
-    }
-    #expect(r0.x == 0 && r0.id == "alpha")
-
-    let compared = expectOnlyChanged(stageLayer(doc), stageLayer(after),
-                                     except: ["children"],
-                                     "makeCompoundShape inside a layer")
-    #expect(compared.count == 10, "compared \(compared.count) Layer fields: \(compared)")
-}
-
-private func documentWithCompound() -> Document {
-    let cs = CompoundShape(operation: .union, operands: overlappingRects(), name: nil,
-                           id: "cs1")
-    return fullyPopulatedDocument(children: [.live(.compoundShape(cs))],
-                                  selection: [ElementSelection.all([1, 0])])
-}
-
-@Test func releaseCompoundShapePreservesEveryFieldOfTheEnclosingLayer() {
-    let doc = documentWithCompound()
-    let model = Model(document: doc)
-    Controller(model: model).releaseCompoundShape()
-    let after = model.document
-
-    // GEOMETRY-VALUE pairing: the operands are back as siblings, unmoved.
-    #expect(stageLayer(after).children.count == 2)
-    guard case .rect(let r0) = after.getElement([1, 0]),
-          case .rect(let r1) = after.getElement([1, 1]) else {
-        Issue.record("released operands are not Rects"); return
-    }
-    #expect(r0.x == 0 && r0.id == "alpha")
-    #expect(r1.x == 10 && r1.id == "beta")
-
-    let compared = expectOnlyChanged(stageLayer(doc), stageLayer(after),
-                                     except: ["children"],
-                                     "releaseCompoundShape inside a layer")
-    #expect(compared.count == 10, "compared \(compared.count) Layer fields: \(compared)")
-}
-
-@Test func expandCompoundShapePreservesEveryFieldOfTheEnclosingLayer() {
-    let doc = documentWithCompound()
-    let model = Model(document: doc)
-    Controller(model: model).expandCompoundShape()
-    let after = model.document
-
-    // GEOMETRY-VALUE pairing: the union of [0,20]x[0,20] and [10,30]x[0,20] is
-    // one ring spanning x in [0,30] — the expansion really evaluated the
-    // boolean rather than dropping the compound on the floor.
-    #expect(stageLayer(after).children.count == 1)
-    let bounds = after.getElement([1, 0]).bounds
-    #expect(bounds.x == 0)
-    #expect(bounds.width == 30)
-
-    let compared = expectOnlyChanged(stageLayer(doc), stageLayer(after),
-                                     except: ["children"],
-                                     "expandCompoundShape inside a layer")
-    #expect(compared.count == 10, "compared \(compared.count) Layer fields: \(compared)")
-}
+@Test(.disabled("excised for O96 BOOLEAN")) func expandCompoundShapePreservesEveryFieldOfTheEnclosingLayer() {}
 
 // MARK: - Mask: the one container-holder in this file still rebuilt by hand
 

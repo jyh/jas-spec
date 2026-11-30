@@ -7,13 +7,10 @@ import Foundation
 // an operand tree). Future Live Effects (drop shadow, blend, ...) add
 // a case to `LiveVariant`; the top-level `Element` enum only ever
 // grows one `.live(LiveVariant)` case.
-//
-// See `transcripts/BOOLEAN.md` § Live element framework.
 
 // MARK: - Precision constant
 
-/// Default geometric tolerance in points. Matches the `Precision`
-/// default in the Boolean Options dialog (BOOLEAN.md). Equals 0.01 mm.
+/// Default geometric tolerance in points. Equals 0.01 mm.
 public let DEFAULT_PRECISION: Double = 0.0283
 
 // MARK: - Reference resolution seam (REFERENCE_GRAPH.md §2.1)
@@ -137,67 +134,22 @@ public typealias VisitSet = Set<ElementRef>
 
 // MARK: - BooleanOptions
 
-/// Document-scoped boolean op settings. Mirrors Rust BooleanOptions
-/// per BOOLEAN.md §Boolean Options dialog.
+/// Excised for O96 (BOOLEAN S2 §5): the type is kept for the signatures that
+/// take it; it carries no fields.
 public struct BooleanOptions: Equatable {
-    /// Geometric tolerance (points) used for curve flattening and
-    /// collinear-point collapse.
-    public let precision: Double
-    /// If true, collapse collinear / near-duplicate points in output
-    /// rings within [precision] of the line through their neighbors.
-    public let removeRedundantPoints: Bool
-    /// If true, DIVIDE drops fragments with no fill and no stroke.
-    public let divideRemoveUnpainted: Bool
-
-    /// Defaults are the ones `workspace/state.yaml` declares for the
-    /// backing `state.boolean_*` fields, so an options-free call and a
-    /// call driven by an untouched store agree. `removeRedundantPoints`
-    /// defaulted to `true` here while `state.yaml` and Rust's
-    /// `BooleanOptions::default()` said `false` — so the collapse pass
-    /// ran in exactly one port.
-    public init(precision: Double = DEFAULT_PRECISION,
-                removeRedundantPoints: Bool = false,
-                divideRemoveUnpainted: Bool = false) {
-        self.precision = precision
-        self.removeRedundantPoints = removeRedundantPoints
-        self.divideRemoveUnpainted = divideRemoveUnpainted
-    }
+    public init() {}
 }
 
-/// Single-pass removal of points whose perpendicular distance to the
-/// line between their two neighbors is below [tolerance]. Returns the
-/// original ring when collapse would leave fewer than 3 points.
-/// Matches the Rust collapse_collinear_points reference.
+/// Excised for O96 (BOOLEAN S2 §6).
 public func collapseCollinearPoints(
     _ ring: [(Double, Double)], tolerance: Double
 ) -> [(Double, Double)] {
-    let n = ring.count
-    guard n >= 3 else { return ring }
-    var keep = [Bool](repeating: true, count: n)
-    for i in 0..<n {
-        let prev = ring[(i - 1 + n) % n]
-        let cur = ring[i]
-        let nxt = ring[(i + 1) % n]
-        let dx = nxt.0 - prev.0
-        let dy = nxt.1 - prev.1
-        let segLen = (dx * dx + dy * dy).squareRoot()
-        if segLen == 0.0 {
-            keep[i] = false
-            continue
-        }
-        let num = abs(dy * cur.0 - dx * cur.1 + nxt.0 * prev.1 - nxt.1 * prev.0)
-        if num / segLen < tolerance {
-            keep[i] = false
-        }
-    }
-    let result = zip(ring, keep).compactMap { $1 ? $0 : nil }
-    return result.count < 3 ? ring : result
+    fatalError("excised for O96: BOOLEAN S2 §6 (Options)")
 }
 
 // MARK: - CompoundShape
 
-/// Which boolean operation a compound shape evaluates to. Only the
-/// four Shape Mode operations can be compound.
+/// Which boolean operation a compound shape evaluates to.
 public enum CompoundOperation: String, Equatable {
     case union
     case subtractFront = "subtract_front"
@@ -207,7 +159,6 @@ public enum CompoundOperation: String, Equatable {
 
 /// A live, non-destructive boolean element: stores the operation and
 /// its operand tree; evaluates to a polygon set on demand.
-/// See `transcripts/BOOLEAN.md` § Compound shape data model.
 public struct CompoundShape: Equatable {
     public var operation: CompoundOperation
     public var operands: [Element]
@@ -272,29 +223,16 @@ public struct CompoundShape: Equatable {
         self.mask = mask
     }
 
-    /// Evaluate the compound shape: flatten operands to polygon sets,
-    /// apply the boolean operation, return the result.
-    ///
-    /// Convenience wrapper that resolves no references (a compound's
-    /// operands are owned, not referenced); see ``evaluateWith`` for the
-    /// resolver-aware form used when an operand subtree may contain by-id
-    /// references.
+    /// Excised for O96 (BOOLEAN S5 §1).
     public func evaluate(precision: Double) -> BoolPolygonSet {
-        var visiting = VisitSet()
-        return evaluateWith(precision: precision, resolver: NullResolver(), visiting: &visiting)
+        fatalError("excised for O96: BOOLEAN S5 §1 (Region)")
     }
 
-    /// Resolver-aware evaluation: flattens each operand (threading the
-    /// resolver + cycle-guard set so a referenced operand resolves through
-    /// `resolver`), then applies the boolean operation. Mirrors Rust
-    /// `CompoundShape::evaluate_with`.
+    /// Excised for O96 (BOOLEAN S5 §1).
     public func evaluateWith(
         precision: Double, resolver: ElementResolver, visiting: inout VisitSet
     ) -> BoolPolygonSet {
-        let operandSets = operands.map {
-            elementToPolygonSetWith($0, precision: precision, resolver: resolver, visiting: &visiting)
-        }
-        return applyOperation(operation, operandSets)
+        fatalError("excised for O96: BOOLEAN S5 §1 (Region)")
     }
 
     /// Bounding box of the evaluated geometry.
@@ -302,65 +240,15 @@ public struct CompoundShape: Equatable {
         boundsOfPolygonSet(evaluate(precision: DEFAULT_PRECISION))
     }
 
-    /// Replace the compound shape with Polygon elements derived from its
-    /// evaluated geometry. Each polygon carries every field the compound
-    /// shape itself carries — fill, stroke, `opacity`, `transform`, `locked`,
-    /// `visibility`, `blendMode` AND `mask` (it used to hand-forward six of
-    /// those and silently drop `blendMode` and `mask`, so a masked, multiplied
-    /// compound expanded to rings that were neither). Rings with fewer than 3
-    /// points are dropped. See BOOLEAN.md § Expand and Release semantics.
-    ///
-    /// IDENTITY is the exception, and the arrow is counted off the ring count
-    /// (T5, transcripts/EDIT_SEMANTICS_FREEZE.md §3.6's "Compound Shape
-    /// EXPAND" row) — matching Rust `CompoundShape::expand` branch for branch:
-    ///
-    ///   one ring    -> 1 -> 1. The identity is PRESERVABLE, so it is
-    ///                  preserved. Killing it would be as much a guess as
-    ///                  carrying one that is not — the branch `pathEraseAtRect`
-    ///                  and the DIVIDE arm already take. A NAMED DELTA from
-    ///                  §3.6, whose EXPAND row writes "fresh mint" flat: the
-    ///                  row describes its 1 -> N heading, and the degenerate
-    ///                  1 -> 1 falls to §3.1.
-    ///   two or more -> 1 -> N. The identity DIES (the cardinality law), so no
-    ///                  ring may wear it; a ring that did would put two live
-    ///                  elements under one id into the caller's hands, and a
-    ///                  reference to that id silently REBINDS to whichever the
-    ///                  index walk reaches first (§3.7).
-    ///
-    /// KNOWN PORT DELTA, stated rather than papered over: on the split arm
-    /// Rust's effect layer (`Controller::expand_compound_shape_minting`) mints
-    /// one FRESH id per fragment against an avoid-set, because a pure function
-    /// has no document and cannot mint. JasSwift's `Controller.expandCompoundShape`
-    /// does not mint, so its fragments are born id-LESS. That is the T3
-    /// documented default rather than a guess, and it is the pre-existing
-    /// Swift behaviour on every arm; closing the delta needs a mint loop in
-    /// the effect layer and is not this function's to make.
-    ///
-    /// `fillGradient` / `strokeGradient` go to nil in both ports: a
-    /// `CompoundShape` has no gradient slot to forward from (a target-only
-    /// field with no counterpart source, per T1's representation term).
+    /// Excised for O96 (BOOLEAN S3 §3).
     public func expand(precision: Double) -> [Element] {
-        let rings = evaluate(precision: precision).filter { $0.count >= 3 }
-        let identityDies = rings.count > 1
-        return rings.map { ring in
-            .polygon(Polygon(
-                points: ring,
-                fill: fill,
-                stroke: stroke,
-                opacity: opacity,
-                transform: transform,
-                locked: locked,
-                visibility: visibility,
-                blendMode: blendMode,
-                mask: mask,
-                id: identityDies ? nil : id
-            ))
-        }
+        fatalError("excised for O96: BOOLEAN S3 §3 (Expand)")
     }
 
-    /// Inverse of Make. Returns the operand list verbatim; each
-    /// keeps its own paint, compound-shape paint is discarded.
-    public func release() -> [Element] { operands }
+    /// Excised for O96 (BOOLEAN S3 §4).
+    public func release() -> [Element] {
+        fatalError("excised for O96: BOOLEAN S3 §4 (Release)")
+    }
 }
 
 // MARK: - ReferenceElem — by-id reference (REFERENCE_GRAPH.md §1.1)
@@ -1189,7 +1077,7 @@ func clearRecomputeCacheForTest() {
 // MARK: - Geometry helpers
 
 /// Flatten a document element into a polygon set suitable for the
-/// boolean algorithm. See BOOLEAN.md § Geometry and precision.
+/// boolean algorithm.
 ///
 /// Convenience wrapper that resolves no references; see
 /// ``elementToPolygonSetWith`` for the resolver-aware form. Existing call
@@ -1241,8 +1129,7 @@ public func elementToPolygonSetWith(
         case .transformed(let t):
             return t.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting)
         }
-    // THE CARRIED RULE CROSSES HERE (transcripts/BOOLEAN.md, "Fill
-    // rule: the polygon set carries it"). A path's subpaths are only a
+    // THE CARRIED RULE CROSSES HERE. A path's subpaths are only a
     // region once a fill rule reads them, and the element says which —
     // so hand the declared rule to the algorithm layer and let
     // boolCanonicalize spend it. Dropping it and letting the sweep's
@@ -1267,32 +1154,11 @@ public func elementToPolygonSetWith(
     }
 }
 
-/// Dispatch a boolean operation across an arbitrary number of operands.
+/// Excised for O96 (BOOLEAN S1 §2).
 public func applyOperation(
     _ op: CompoundOperation, _ operandSets: [BoolPolygonSet]
 ) -> BoolPolygonSet {
-    guard !operandSets.isEmpty else { return [] }
-    switch op {
-    case .union:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanUnion(acc, b)
-        }
-    case .intersection:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanIntersect(acc, b)
-        }
-    case .subtractFront:
-        if operandSets.count < 2 { return operandSets[0] }
-        let cutter = operandSets.last!
-        let survivors = operandSets.dropLast()
-        return survivors.reduce([]) { acc, s in
-            booleanUnion(acc, booleanSubtract(s, cutter))
-        }
-    case .exclude:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanExclude(acc, b)
-        }
-    }
+    fatalError("excised for O96: BOOLEAN S1 §2 (Destructive operations)")
 }
 
 /// Tight bounding box of a polygon set. Returns (0, 0, 0, 0) for empty.

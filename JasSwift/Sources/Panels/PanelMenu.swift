@@ -133,7 +133,7 @@ public func panelMenu(_ kind: PanelKind) -> [PanelMenuItem] {
     case .paragraph: return ParagraphPanel.menuItems()
     case .artboards: return ArtboardsPanel.menuItems()
     case .align: return AlignPanel.menuItems()
-    case .boolean: return BooleanPanel.menuItems()
+    case .boolean: return menuItemsFromYaml("boolean_panel_content")
     case .opacity: return OpacityPanel.menuItems()
     case .magicWand: return MagicWandPanel.menuItems()
     case .symbols: return SymbolsPanel.menuItems()
@@ -185,7 +185,11 @@ public func panelDispatch(_ kind: PanelKind, cmd: String, addr: PanelAddr, layou
     case .paragraph: ParagraphPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .artboards: ArtboardsPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .align: AlignPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
-    case .boolean: BooleanPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
+    // No native module (the O96 excision removed it): Close closes the panel,
+    // every other row runs its YAML action.
+    case .boolean:
+        if cmd == "close_panel" { layoutApply(&layout, opClosePanel(addr)) }
+        else if let model = model { runYamlActionByName(cmd, params: [:], model: model) }
     case .opacity: OpacityPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .magicWand: MagicWandPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .symbols: SymbolsPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
