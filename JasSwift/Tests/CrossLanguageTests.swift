@@ -133,7 +133,7 @@ private func assertSvgRoundtrip(_ name: String) {
 }
 
 /// The boolean items of `svgRoundtripAllFixtures` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func svgRoundtripAllFixtures_boolean_subset() {
     svgRoundtripFixtures(.booleanSubset)
 }
@@ -1567,7 +1567,7 @@ private func preservationVectors(_ raw: String) throws -> [[String: Any]] {
 }
 
 /// The boolean vectors of `preservationInvariants` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func preservationInvariants_boolean_subset() throws {
     try preservationVectorsRun(.booleanSubset)
 }
@@ -2119,7 +2119,7 @@ private func jsonTypeName(_ v: Any) -> String {
 /// table is a fold over the WHOLE corpus (a key is witnessed if any case
 /// witnesses it), so the boolean cases' share is gated by the whole derivation
 /// equal to the committed file, which is this arm (`nil`: no half set aside).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func opArgumentsFileMatchesTheCorpus_boolean_subset() throws {
     try opArgumentsDerivation(nil)
 }
@@ -2323,7 +2323,7 @@ private func opArgumentsDerivation(_ half: O96Half?) throws {
 }
 
 /// The boolean verbs of `opVocabularyEveryDeclaredVerbReachesAnArm` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func opVocabularyEveryDeclaredVerbReachesAnArm_boolean_subset() throws {
     try opVocabularyVerbsReachAnArm(.booleanSubset)
 }
@@ -3854,7 +3854,7 @@ private func parseEdgeSideOp(_ s: String) -> EdgeSide {
 }
 
 /// The boolean vectors of `algorithmHitTestVectors` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func algorithmHitTestVectors_boolean_subset() throws {
     try hitTestVectors(.booleanSubset)
 }
@@ -3929,7 +3929,7 @@ private func hitTestVectors(_ half: O96Half) throws {
 }
 
 /// The boolean vectors of `hitTestIdentityTransformChangesNoAnswer` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func hitTestIdentityTransformChangesNoAnswer_boolean_subset() throws {
     try hitTestIdentityTransform(.booleanSubset)
 }
@@ -5359,7 +5359,7 @@ private struct MintRefusal: Error, Equatable {
 }
 
 /// The boolean scripts of `scriptCorpus` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func scriptCorpus_boolean_subset() throws {
     try scriptCorpusRun(.booleanSubset)
 }
@@ -6748,7 +6748,7 @@ private let seedFloor = 20
 
 /// The boolean cases of `anOperationOnAGroupEqualsTheSameOperationOnItsMember`
 /// (O96 BOOLEAN), with the KNOWN rows that are theirs.
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func anOperationOnAGroupEqualsTheSameOperationOnItsMember_boolean_subset() throws {
     try containerSeededEquivalence(.booleanSubset)
 }
@@ -6866,7 +6866,7 @@ private func containerSeededEquivalence(_ half: O96Half) throws {
 }
 
 /// The boolean cases of `actionCorpus` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func actionCorpus_boolean_subset() throws {
     try actionCorpusRun(.booleanSubset)
 }

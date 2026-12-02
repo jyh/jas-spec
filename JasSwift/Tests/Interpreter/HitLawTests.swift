@@ -28,7 +28,7 @@ private func paintedHitCorpus() -> [[String: Any]] {
 }
 
 /// The boolean rows of `theSharedPaintedHitCorpus` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func theSharedPaintedHitCorpus_boolean_subset() throws {
     try paintedHitCorpusRun(.booleanSubset)
 }

@@ -363,7 +363,7 @@ private let dialogActionFixtures = [
 }
 
 /// The boolean cases of `dialogActionCorpusRunsOnTheStoreRoute` (O96 BOOLEAN).
-@Test(.disabled("excised for O96 BOOLEAN: re-enable after synthesis"))
+@Test
 func dialogActionCorpusRunsOnTheStoreRoute_boolean_subset() throws {
     try dialogActionCorpusOnTheStoreRoute(.booleanSubset)
 }

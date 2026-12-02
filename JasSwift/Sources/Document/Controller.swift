@@ -8,13 +8,201 @@ import Foundation
 
 // MARK: - Boolean-result common properties
 
-/// Excised for O96 (BOOLEAN S1 §4): the type is kept for the signatures that
-/// return it; it carries no fields.
-struct BooleanCommon {}
+/// Every field a boolean product carries besides its geometry, kind, fill
+/// rule and id (BOOLEAN S1 §4).
+///
+/// The first block is what a FRESH result (UNION, INTERSECTION, EXCLUDE, a
+/// MERGE group) carries BY AGREEMENT: each is carried when every voter has
+/// the same value, else it is the new element's default (no name, unlocked,
+/// visible, no transform, no mask, no tool origin). `name` is the one
+/// exception: only voters that HAVE a name vote. `transform` rides here by
+/// unanimity too (S5 §2).
+///
+/// The second block is the PAINT (fill, stroke — every stroke property —
+/// opacity, blend mode), which is never voted on: it is the frontmost
+/// operand's (S1 §4), resolved through a group by S4 §1. It travels in the
+/// same value so one builder makes every product.
+struct BooleanCommon {
+    // Carried by agreement.
+    var name: String? = nil
+    var locked: Bool = false
+    var visibility: Visibility = .preview
+    var transform: Transform? = nil
+    var mask: Mask? = nil
+    var toolOrigin: String? = nil
+    // Paint.
+    var fill: Fill? = nil
+    var stroke: Stroke? = nil
+    var fillGradient: Gradient? = nil
+    var strokeGradient: Gradient? = nil
+    var opacity: Double = 1.0
+    var blendMode: BlendMode = .normal
+    var widthPoints: [StrokeWidthPoint] = []
+    var strokeBrush: String? = nil
+    var strokeBrushOverrides: String? = nil
+}
 
-/// Excised for O96 (BOOLEAN S1 §4).
+/// The `jas:tool-origin` tag of a leaf (a Path carries one; nothing else
+/// does). Voted on by agreement like every non-paint field (S1 §4).
 private func booleanToolOrigin(_ e: Element) -> String? {
-    fatalError("excised for O96: BOOLEAN S1 §4 (Identity and fields)")
+    if case .path(let p) = e { return p.toolOrigin }
+    return nil
+}
+
+/// The paint of `operand` written into `c`: fill and stroke (every stroke
+/// property, a path's width profile and brush included) from its paint-source
+/// leaf, the composed opacity, and the operand's OWN blend mode (S4 §1: a
+/// group keeps its own mode).
+private func booleanApplyPaint(_ c: inout BooleanCommon, source: Element, operand: Element) {
+    c.fill = source.fill
+    c.stroke = source.stroke
+    c.fillGradient = source.fillGradient
+    c.strokeGradient = source.strokeGradient
+    c.opacity = booleanComposedOpacity(operand)
+    c.blendMode = operand.blendMode
+    if case .path(let p) = source {
+        c.widthPoints = p.widthPoints
+        c.strokeBrush = p.strokeBrush
+        c.strokeBrushOverrides = p.strokeBrushOverrides
+    } else {
+        c.widthPoints = []
+        c.strokeBrush = nil
+        c.strokeBrushOverrides = nil
+    }
+}
+
+/// The fields a product keeps from ONE operand: a survivor's (S1 §4: every
+/// field kept) and a DIVIDE fragment's (copied from its designated operand).
+/// A group answers through its paint-source leaf (S4 §1, §3), with the
+/// composed opacity; its own name never rides.
+private func booleanOwnCommon(_ operand: Element) -> BooleanCommon {
+    let src = booleanPaintSource(operand)
+    var c = BooleanCommon()
+    c.name = src.name
+    c.locked = src.isLocked
+    c.visibility = src.visibility
+    c.transform = src.transform
+    c.mask = src.mask
+    c.toolOrigin = booleanToolOrigin(src)
+    booleanApplyPaint(&c, source: src, operand: operand)
+    return c
+}
+
+/// Whether an operand, or any leaf under it, carried an id: the condition for
+/// a FRESH product to be given a newly minted id (S1 §4, gap A-G2).
+private func booleanCarriesId(_ operand: Element) -> Bool {
+    operand.id != nil || booleanOperandLeaves(operand).contains { $0.id != nil }
+}
+
+private func booleanIsContainer(_ e: Element) -> Bool {
+    switch e {
+    case .group, .layer: return true
+    default: return false
+    }
+}
+
+/// Build one product from a region in the operands' PARENT coordinates. Its
+/// points are the region mapped through the inverse of the transform it
+/// carries (S5 §2). One ring and not continuing a path: a Polygon; otherwise
+/// an even-odd Path with one closed subpath per ring (S1 §3). With Remove
+/// Redundant Points on, each ring is collapsed within Precision (S2 §6).
+/// `nil` when nothing is left.
+private func booleanProduct(_ region: BoolPolygonSet, _ common: BooleanCommon, id: String?,
+                            continuesPath: Bool, options: BooleanOptions) -> Element? {
+    var c = common
+    var rings = region
+    if let t = c.transform {
+        if let inv = t.inverse() {
+            rings = transformPolygonSet(rings, inv)
+        } else {
+            c.transform = nil  // a singular transform cannot hold points
+        }
+    }
+    if options.removeRedundantPoints {
+        rings = rings.map { collapseCollinearPoints($0, tolerance: options.effectivePrecision) }
+            .filter { $0.count >= 3 }
+    }
+    guard !rings.isEmpty else { return nil }
+    if rings.count == 1 && !continuesPath {
+        return .polygon(Polygon(
+            points: rings[0], fill: c.fill, stroke: c.stroke, opacity: c.opacity,
+            transform: c.transform, locked: c.locked, visibility: c.visibility,
+            blendMode: c.blendMode, mask: c.mask, fillGradient: c.fillGradient,
+            strokeGradient: c.strokeGradient, name: c.name, id: id))
+    }
+    return .path(Path(
+        d: booleanRingsToPathCommands(rings), fill: c.fill, stroke: c.stroke,
+        widthPoints: c.widthPoints, opacity: c.opacity, transform: c.transform,
+        locked: c.locked, visibility: c.visibility, blendMode: c.blendMode, mask: c.mask,
+        fillGradient: c.fillGradient, strokeGradient: c.strokeGradient,
+        strokeBrush: c.strokeBrush, strokeBrushOverrides: c.strokeBrushOverrides,
+        toolOrigin: c.toolOrigin, name: c.name, id: id,
+        fillRule: FillRule(boolResultFillRule)))
+}
+
+/// MERGE's "match" (S1 §2): both fills solid colours whose canonical hex
+/// (RGB plus normalised alpha) is exactly equal. A gradient, a pattern or no
+/// fill never matches, not even itself. Only the fill is compared.
+private func booleanFillsMatch(_ a: Element, _ b: Element) -> Bool {
+    let sa = booleanPaintSource(a), sb = booleanPaintSource(b)
+    guard let fa = sa.fill, let fb = sb.fill,
+          sa.fillGradient == nil, sb.fillGradient == nil else { return false }
+    func alpha(_ f: Fill) -> Int { quantise8(f.color.alpha * f.opacity) }
+    return fa.color.toHex() == fb.color.toHex() && alpha(fa) == alpha(fb)
+}
+
+/// Distance between two segments (0 when they cross or touch).
+private func booleanSegmentDistance(_ a: (Double, Double), _ b: (Double, Double),
+                                    _ c: (Double, Double), _ d: (Double, Double)) -> Double {
+    func orient(_ p: (Double, Double), _ q: (Double, Double), _ r: (Double, Double)) -> Double {
+        (q.0 - p.0) * (r.1 - p.1) - (q.1 - p.1) * (r.0 - p.0)
+    }
+    let o1 = orient(a, b, c), o2 = orient(a, b, d), o3 = orient(c, d, a), o4 = orient(c, d, b)
+    if ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0)) {
+        return 0
+    }
+    return min(pointSegmentDistance(a, c, d), pointSegmentDistance(b, c, d),
+               pointSegmentDistance(c, a, b), pointSegmentDistance(d, a, b))
+}
+
+/// MERGE's "touch" (S1 §2, DECISION DRAFT 3): the two CLOSED regions share at
+/// least one point — a shared edge, or a single shared corner.
+private func booleanRegionsTouch(_ a: BoolPolygonSet, _ b: BoolPolygonSet) -> Bool {
+    let tol = 1e-7
+    for ra in a {
+        for i in 0..<ra.count {
+            let p = ra[i], q = ra[(i + 1) % ra.count]
+            for rb in b {
+                for j in 0..<rb.count
+                where booleanSegmentDistance(p, q, rb[j], rb[(j + 1) % rb.count]) <= tol {
+                    return true
+                }
+            }
+        }
+    }
+    // No boundary contact: they share a point only if one lies inside the other.
+    return !booleanDropEmptyRings(booleanIntersect(a, b)).isEmpty
+}
+
+/// The nine destructive operations (S1 §2), by their action names.
+private enum DestructiveBoolean: String {
+    case union, intersection, exclude
+    case subtractFront = "subtract_front", subtractBack = "subtract_back", crop
+    case trim, merge, divide
+}
+
+/// How a product's id is decided (S1 §4).
+private enum BooleanIdPolicy {
+    case keep(String?)  // an operand's own id, or its lack of one
+    case mint           // a newly minted id
+}
+
+private struct BooleanPlannedProduct {
+    var slot: Int
+    var region: BoolPolygonSet
+    var common: BooleanCommon
+    var idPolicy: BooleanIdPolicy
+    var continuesPath: Bool
 }
 
 /// The three stroke-PROFILE fields a `Polygon` has no slot for, resolved
@@ -42,25 +230,82 @@ func resolvedStrokeProfile(_ e: Element) -> StrokeProfile? {
                          strokeBrushOverrides: p.strokeBrushOverrides)
 }
 
-/// Excised for O96 (BOOLEAN S4 §1).
+/// The ONE leaf a boolean operand's paint comes from (S4 §1): a leaf answers
+/// for itself; a group (or layer) answers with its FIRST PAINTABLE LEAF — the
+/// first member that is not itself a container, depth-first through its
+/// children back to front. A leaf with no fill still counts (S4 §7 A28). A
+/// container that reaches no leaf answers with itself, which holds no paint
+/// (S4 §8 B28). A compound shape is its own paint source (its wrapper paint,
+/// S3 §5).
 func booleanPaintSource(_ e: Element) -> Element {
-    fatalError("excised for O96: BOOLEAN S4 §1 (Group operand)")
+    func firstLeaf(_ kids: [Element]) -> Element? {
+        for k in kids {
+            switch k {
+            case .group(let g): if let f = firstLeaf(g.children) { return f }
+            case .layer(let l): if let f = firstLeaf(l.children) { return f }
+            default: return k
+            }
+        }
+        return nil
+    }
+    switch e {
+    case .group(let g): return firstLeaf(g.children) ?? e
+    case .layer(let l): return firstLeaf(l.children) ?? e
+    default: return e
+    }
 }
 
-/// Excised for O96 (BOOLEAN S4 §1).
+/// The voters a boolean operand contributes to a field carried by agreement
+/// (S4 §3): a leaf votes for itself; a container's MEMBERS vote in its place,
+/// at every depth — its leaves, depth-first. The container's own name and id
+/// never vote.
 func booleanOperandLeaves(_ e: Element) -> [Element] {
-    fatalError("excised for O96: BOOLEAN S4 §1 (Group operand)")
+    switch e {
+    case .group(let g): return g.children.flatMap(booleanOperandLeaves)
+    case .layer(let l): return l.children.flatMap(booleanOperandLeaves)
+    default: return [e]
+    }
 }
 
-/// Excised for O96 (BOOLEAN S4 §1).
+/// The opacity a product takes from `e` (S4 §1, ruled; §7 A27): a leaf's own;
+/// for a container, its paint-source leaf's opacity times the opacity of
+/// every container between that leaf and the operand, the operand included.
+/// A container that reaches no leaf composes with nothing: its own opacity.
 func booleanComposedOpacity(_ e: Element) -> Double {
-    fatalError("excised for O96: BOOLEAN S4 §1 (Group operand)")
+    func chain(_ el: Element) -> Double? {
+        switch el {
+        case .group(let g):
+            for c in g.children { if let o = chain(c) { return g.opacity * o } }
+            return nil
+        case .layer(let l):
+            for c in l.children { if let o = chain(c) { return l.opacity * o } }
+            return nil
+        default:
+            return el.opacity
+        }
+    }
+    return chain(e) ?? e.opacity
 }
 
-/// Excised for O96 (BOOLEAN S1 §4).
+/// The fields of a FRESH product (S1 §4): `sources` are the voters (every
+/// operand's ``booleanOperandLeaves``), `front` the frontmost operand's paint
+/// source and `frontOperand` the frontmost operand itself (whose composed
+/// opacity and own blend mode ride with the paint).
 func booleanMergedCommon(_ sources: [Element], front: Element,
                          frontOperand: Element) -> BooleanCommon {
-    fatalError("excised for O96: BOOLEAN S1 §4 (Identity and fields)")
+    var c = BooleanCommon()
+    let names = sources.compactMap(\.name)
+    if let n = names.first, names.allSatisfy({ $0 == n }) { c.name = n }
+    if let f = sources.first {
+        if sources.allSatisfy({ $0.isLocked == f.isLocked }) { c.locked = f.isLocked }
+        if sources.allSatisfy({ $0.visibility == f.visibility }) { c.visibility = f.visibility }
+        if sources.allSatisfy({ $0.transform == f.transform }) { c.transform = f.transform }
+        if sources.allSatisfy({ $0.mask == f.mask }) { c.mask = f.mask }
+        let origin = booleanToolOrigin(f)
+        if sources.allSatisfy({ booleanToolOrigin($0) == origin }) { c.toolOrigin = origin }
+    }
+    booleanApplyPaint(&c, source: front, operand: frontOperand)
+    return c
 }
 
 public class Controller {
@@ -1565,19 +1810,116 @@ public class Controller {
         model.editDocument(newDoc.replacing(selection: newSelection))
     }
 
-    /// Excised for O96 (BOOLEAN S3 §2).
+    /// MAKE COMPOUND SHAPE (S3 §2): Alt/Option-click on UNION, without the
+    /// `last_boolean_op` write (that write is the yaml's, and Make's action
+    /// has none).
     public func makeCompoundShape() {
-        fatalError("excised for O96: BOOLEAN S3 §2 (Make Compound Shape)")
+        makeCompoundShape(operation: .union)
     }
 
-    /// Excised for O96 (BOOLEAN S3 §2).
+    /// Create a live compound shape from the selection (S3 §2). The selected
+    /// elements (roots only: a selected descendant of a selected element rides
+    /// inside it) leave their parent and become the operands, back to front,
+    /// each keeping its id and every field. The compound stands where the
+    /// FRONTMOST operand stood, wears a FRESH identity (minted only when an
+    /// operand carried an id, exactly as a fresh UNION result: S1 §4) and the
+    /// frontmost operand's paint (resolved by S4 §1), and is alone selected.
+    /// Fewer than two operands, or operands that do not share one parent:
+    /// nothing happens and no undo step is added (S3 §2, A9).
     public func makeCompoundShape(operation: CompoundOperation) {
-        fatalError("excised for O96: BOOLEAN S3 §2 (Make Compound Shape)")
+        let doc = model.document
+        guard let found = booleanSiblingOperands(doc, eligible: { _ in true }) else { return }
+        let (parent, indices) = (found.parent, found.indices)
+        let kids = childrenOfPath(doc, parent)
+        let operands = indices.map { kids[$0] }
+        guard let front = operands.last else { return }
+        var id: String? = nil
+        if operands.contains(where: booleanCarriesId) {
+            var existing = doc.elementIds
+            guard let minted = mintUniqueIds(1, existing: &existing, mint: { generateElementId() })
+            else { return }
+            id = minted[0]
+        }
+        let src = booleanPaintSource(front)
+        let compound = Element.live(.compoundShape(CompoundShape(
+            operation: operation, operands: operands, name: nil, id: id,
+            fill: src.fill, stroke: src.stroke, opacity: booleanComposedOpacity(front),
+            blendMode: front.blendMode)))
+        let opSet = Set(indices)
+        var newKids: [Element] = []
+        var at = 0
+        for (i, child) in kids.enumerated() {
+            if i == indices[indices.count - 1] {
+                at = newKids.count
+                newKids.append(compound)
+            } else if !opSet.contains(i) {
+                newKids.append(child)
+            }
+        }
+        let newDoc = setChildrenOfPath(doc, parent, newKids)
+        model.editDocument(newDoc.replacing(selection: [.all(parent + [at])]))
     }
 
-    /// Excised for O96 (BOOLEAN S3 §2).
+    /// Alt/Option-click on UNION, SUBTRACT_FRONT, INTERSECTION or EXCLUDE
+    /// (S3 §2): a compound with that operation. Any other name does nothing.
     public func applyCompoundCreation(_ opName: String) {
-        fatalError("excised for O96: BOOLEAN S3 §2 (Make Compound Shape)")
+        guard let op = CompoundOperation(rawValue: opName) else { return }
+        makeCompoundShape(operation: op)
+    }
+
+    /// The selected compound shapes, reached through selected groups and
+    /// layers (a selected group's compound is released or expanded too), each
+    /// in a group or layer, outermost only, in document order.
+    private func selectedCompoundPaths(_ doc: Document) -> [ElementPath] {
+        func walk(_ elem: Element, _ path: ElementPath, _ out: inout [ElementPath]) {
+            switch elem {
+            case .live(.compoundShape): out.append(path)
+            case .group(let g): for (i, c) in g.children.enumerated() { walk(c, path + [i], &out) }
+            case .layer(let l): for (i, c) in l.children.enumerated() { walk(c, path + [i], &out) }
+            default: break
+            }
+        }
+        var found: [ElementPath] = []
+        for es in doc.selection {
+            if let e = doc.tryGetElement(es.path) { walk(e, es.path, &found) }
+        }
+        let unique = Array(Set(found)).sorted { $0.lexicographicallyPrecedes($1) }
+        return unique.filter { p in
+            guard p.count >= 2, let parent = doc.tryGetElement(Array(p.dropLast())),
+                  booleanIsContainer(parent) else { return false }
+            return !unique.contains { q in q.count < p.count && Array(p.prefix(q.count)) == q }
+        }
+    }
+
+    /// Replace each compound at `paths` (document order) by `replacement(i)`,
+    /// in its own slot, and select exactly the replacements. One undo step.
+    private func replaceCompounds(_ doc: Document, _ paths: [ElementPath],
+                                  _ replacement: (Int) -> [Element]) {
+        var newDoc = doc
+        var recorded: [ElementPath] = []
+        for (i, path) in paths.enumerated().reversed() {
+            let parent = Array(path.dropLast())
+            let idx = path[path.count - 1]
+            let items = replacement(i)
+            var siblings = childrenOfPath(newDoc, parent)
+            siblings.replaceSubrange(idx...idx, with: items)
+            newDoc = setChildrenOfPath(newDoc, parent, siblings)
+            let shift = items.count - 1
+            recorded = recorded.map { p in
+                if p.count > parent.count && Array(p.prefix(parent.count)) == parent
+                    && p[parent.count] > idx {
+                    var q = p
+                    q[parent.count] += shift
+                    return q
+                }
+                return p
+            }
+            recorded += (0..<items.count).map { parent + [idx + $0] }
+        }
+        let selection: Selection = recorded
+            .sorted { $0.lexicographicallyPrecedes($1) }
+            .map { ElementSelection.all($0) }
+        model.editDocument(newDoc.replacing(selection: selection))
     }
 
     /// RELEASE TRANSFORM (council 2026-10-16, ruling 4; route 4 slice 3):
@@ -1607,28 +1949,299 @@ public class Controller {
         model.editDocument(newDoc)
     }
 
-    /// Excised for O96 (BOOLEAN S3 §4).
+    /// RELEASE COMPOUND SHAPE (S3 §4): each selected compound is replaced, in
+    /// its own slot, by its operands in operand-list order, each keeping its
+    /// own id, fields and opacity (S3 §7 A23); the compound's id and paint end.
+    /// Exactly the released operands are selected afterwards. One undo step;
+    /// with no compound selected, nothing happens.
     public func releaseCompoundShape() {
-        fatalError("excised for O96: BOOLEAN S3 §4 (Release)")
+        let doc = model.document
+        let paths = selectedCompoundPaths(doc)
+        guard !paths.isEmpty else { return }
+        replaceCompounds(doc, paths) { i in
+            guard case .live(.compoundShape(let cs)) = doc.getElement(paths[i]) else { return [] }
+            return cs.release()
+        }
     }
 
-    /// Excised for O96 (BOOLEAN S3 §3).
+    /// EXPAND COMPOUND SHAPE (S3 §3): each selected compound is replaced, in
+    /// its own slot, by one product per connected piece of R(c)
+    /// (``CompoundShape/expand(precision:)``). One piece keeps the compound's
+    /// id; two or more are each minted, in document order. An empty compound
+    /// is deleted. Exactly the products are selected afterwards. One undo
+    /// step; with no compound selected, nothing happens.
     public func expandCompoundShape() {
-        fatalError("excised for O96: BOOLEAN S3 §3 (Expand)")
+        let doc = model.document
+        let paths = selectedCompoundPaths(doc)
+        guard !paths.isEmpty else { return }
+        var products: [[Element]] = paths.map { p in
+            guard case .live(.compoundShape(let cs)) = doc.getElement(p) else { return [] }
+            return cs.expand(precision: DEFAULT_PRECISION)
+        }
+        let need = products.filter { $0.count >= 2 }.reduce(0) { $0 + $1.count }
+        if need > 0 {
+            var existing = doc.elementIds
+            guard var minted = mintUniqueIds(need, existing: &existing, mint: { generateElementId() })
+            else { return }
+            for i in products.indices where products[i].count >= 2 {
+                products[i] = products[i].map { $0.withId(minted.removeFirst()) }
+            }
+        }
+        replaceCompounds(doc, paths) { products[$0] }
     }
 
-    /// Excised for O96 (BOOLEAN S1 §2).
+    /// The operands of a boolean operation (S1 §1): the selected ROOTS (a
+    /// selected element inside another selected element rides inside it),
+    /// those `eligible`, in document order. They must number at least two and
+    /// share one parent, a group or a layer; otherwise `nil`, and the
+    /// operation does nothing (S1 §9 O-2 and S3 §2 A9, chosen alike).
+    private func booleanSiblingOperands(
+        _ doc: Document, eligible: (Element) -> Bool
+    ) -> (parent: ElementPath, indices: [Int])? {
+        let sorted = doc.selection.map(\.path).sorted { $0.lexicographicallyPrecedes($1) }
+        var paths: [ElementPath] = []
+        for p in sorted where paths.last != p { paths.append(p) }
+        let roots = paths.filter { p in
+            !paths.contains { q in q != p && p.count > q.count && Array(p.prefix(q.count)) == q }
+        }
+        let candidates = roots.filter { p in
+            guard p.count >= 2, pathResolves(doc, p) else { return false }
+            return eligible(doc.getElement(p))
+        }
+        guard candidates.count >= 2 else { return nil }
+        let parent = Array(candidates[0].dropLast())
+        guard candidates.allSatisfy({ Array($0.dropLast()) == parent }),
+              let parentElem = doc.tryGetElement(parent), booleanIsContainer(parentElem)
+        else { return nil }
+        return (parent, candidates.map { $0[$0.count - 1] })
+    }
+
+    /// Whether an element can be a destructive operand: a shape with a region
+    /// (rect, ellipse, polygon, polyline, path; a line's region is empty), a
+    /// group (S4) or a compound shape (S3 §5). Text and the other live kinds
+    /// are not (outside the feature) and stay as they are.
+    private static func booleanEligible(_ e: Element) -> Bool {
+        switch e {
+        case .rect, .ellipse, .polygon, .polyline, .path, .line, .group: return true
+        case .live(.compoundShape): return true
+        default: return false
+        }
+    }
+
+    /// THE NINE DESTRUCTIVE OPERATIONS (S1 §2–§5), with the options of S2 §6.
+    ///
+    /// Operands are e1 (backmost) … en (frontmost), all children of one
+    /// parent. Each product is regenerated from its region (S1 §3), placed by
+    /// S1 §5, and identified by S1 §4. Afterwards exactly the products are
+    /// selected. The whole click is one undo step; a click with fewer than
+    /// two eligible sibling operands, or an unknown name, changes nothing and
+    /// adds no step.
     public func applyDestructiveBoolean(
         _ opName: String, options: BooleanOptions = BooleanOptions()
     ) {
-        fatalError("excised for O96: BOOLEAN S1 §2 (Destructive operations)")
+        guard let op = DestructiveBoolean(rawValue: opName) else { return }
+        let doc = model.document
+        guard let found = booleanSiblingOperands(doc, eligible: Controller.booleanEligible)
+        else { return }
+        let (parent, indices) = (found.parent, found.indices)
+        let kids = childrenOfPath(doc, parent)
+        let operands = indices.map { kids[$0] }
+        let n = operands.count
+        let precision = options.effectivePrecision
+        let regions = operands.map {
+            booleanDropEmptyRings(booleanOperandRegion($0, precision: precision))
+        }
+        func continuesPath(_ e: Element) -> Bool {
+            if case .path = booleanPaintSource(e) { return true }
+            return false
+        }
+        func survivor(_ k: Int, _ region: BoolPolygonSet) -> BooleanPlannedProduct {
+            BooleanPlannedProduct(slot: k, region: region, common: booleanOwnCommon(operands[k]),
+                                  idPolicy: .keep(operands[k].id),
+                                  continuesPath: continuesPath(operands[k]))
+        }
+        func fresh(_ members: [Int], _ region: BoolPolygonSet) -> BooleanPlannedProduct {
+            let front = operands[members[members.count - 1]]
+            let voters = members.flatMap { booleanOperandLeaves(operands[$0]) }
+            let common = booleanMergedCommon(voters, front: booleanPaintSource(front),
+                                             frontOperand: front)
+            let anyId = members.contains { booleanCarriesId(operands[$0]) }
+            return BooleanPlannedProduct(slot: members[members.count - 1], region: region,
+                                         common: common, idPolicy: anyId ? .mint : .keep(nil),
+                                         continuesPath: false)
+        }
+        // TRIM's visible parts: R(ei) \ ∪(j > i) R(ej). The frontmost is unchanged.
+        func trimmed() -> [BoolPolygonSet] {
+            var out = Array(repeating: BoolPolygonSet(), count: n)
+            var cover = regions[n - 1]
+            out[n - 1] = regions[n - 1]
+            for i in stride(from: n - 2, through: 0, by: -1) {
+                out[i] = booleanDropEmptyRings(booleanSubtract(regions[i], cover))
+                cover = booleanUnion(cover, regions[i])
+            }
+            return out
+        }
+
+        var planned: [BooleanPlannedProduct] = []
+        switch op {
+        case .union, .intersection, .exclude:
+            let cop: CompoundOperation = op == .union ? .union : op == .intersection ? .intersection : .exclude
+            let region = booleanDropEmptyRings(applyOperation(cop, regions))
+            if !region.isEmpty { planned.append(fresh(Array(0..<n), region)) }
+        case .subtractFront:
+            for k in 0..<(n - 1) {
+                let r = booleanDropEmptyRings(booleanSubtract(regions[k], regions[n - 1]))
+                if !r.isEmpty { planned.append(survivor(k, r)) }
+            }
+        case .subtractBack:
+            for k in 1..<n {
+                let r = booleanDropEmptyRings(booleanSubtract(regions[k], regions[0]))
+                if !r.isEmpty { planned.append(survivor(k, r)) }
+            }
+        case .crop:
+            for k in 0..<(n - 1) {
+                let r = booleanDropEmptyRings(booleanIntersect(regions[k], regions[n - 1]))
+                if !r.isEmpty { planned.append(survivor(k, r)) }
+            }
+        case .trim:
+            for (k, r) in trimmed().enumerated() where !r.isEmpty { planned.append(survivor(k, r)) }
+        case .merge:
+            let visible = trimmed()
+            let alive = (0..<n).filter { !visible[$0].isEmpty }
+            // Union-find over the survivors that touch and whose fills match.
+            var root = Array(0..<n)
+            func find(_ x: Int) -> Int {
+                var x = x
+                while root[x] != x { root[x] = root[root[x]]; x = root[x] }
+                return x
+            }
+            for (ai, a) in alive.enumerated() {
+                for b in alive[(ai + 1)...]
+                where find(a) != find(b) && booleanFillsMatch(operands[a], operands[b])
+                    && booleanRegionsTouch(visible[a], visible[b]) {
+                    root[find(b)] = find(a)
+                }
+            }
+            var groups: [Int: [Int]] = [:]
+            for k in alive { groups[find(k), default: []].append(k) }
+            for k in alive {
+                let members = groups[find(k)]!
+                if members.count == 1 {
+                    planned.append(survivor(k, visible[k]))
+                } else if k == members[members.count - 1] {
+                    let region = booleanDropEmptyRings(booleanUnionAll(members.map { visible[$0] }))
+                    if !region.isEmpty { planned.append(fresh(members, region)) }
+                }
+            }
+        case .divide:
+            // The incremental split, back to front (S1 §5, DRAFT 4): each
+            // later operand splits every piece it overlaps into the overlap,
+            // then the remainder, in place; then its part no operand behind it
+            // covers follows them. Covering sets stay distinct, so each piece
+            // is already everything its covering set covers (S1 §2).
+            var pieces: [(region: BoolPolygonSet, cover: [Int])] = []
+            if !regions[0].isEmpty { pieces.append((regions[0], [0])) }
+            for k in 1..<n {
+                var next: [(region: BoolPolygonSet, cover: [Int])] = []
+                for p in pieces {
+                    let overlap = booleanDropEmptyRings(booleanIntersect(p.region, regions[k]))
+                    let rest = booleanDropEmptyRings(booleanSubtract(p.region, regions[k]))
+                    if !overlap.isEmpty { next.append((overlap, p.cover + [k])) }
+                    if !rest.isEmpty { next.append((rest, p.cover)) }
+                }
+                let behind = booleanUnionAll(Array(regions[0..<k]))
+                let own = booleanDropEmptyRings(booleanSubtract(regions[k], behind))
+                if !own.isEmpty { next.append((own, [k])) }
+                pieces = next
+            }
+            // A fragment's designated operand is the frontmost of its set.
+            var kept = pieces.map { (region: $0.region, designated: $0.cover[$0.cover.count - 1]) }
+            if options.divideRemoveUnpainted {
+                kept = kept.filter { f in
+                    let s = booleanPaintSource(operands[f.designated])
+                    return s.fill != nil || s.stroke != nil
+                        || s.fillGradient != nil || s.strokeGradient != nil
+                }
+            }
+            var designates: [Int: Int] = [:]
+            for f in kept { designates[f.designated, default: 0] += 1 }
+            for f in kept {
+                let d = operands[f.designated]
+                let policy: BooleanIdPolicy
+                if designates[f.designated]! >= 2 {
+                    policy = .mint
+                } else if booleanIsContainer(d) {
+                    // S4 §3: a group's own id never rides (see SYNTH-NOTES.md).
+                    policy = booleanCarriesId(d) ? .mint : .keep(nil)
+                } else {
+                    policy = .keep(d.id)
+                }
+                planned.append(BooleanPlannedProduct(
+                    slot: n - 1, region: f.region, common: booleanOwnCommon(d),
+                    idPolicy: policy, continuesPath: continuesPath(d)))
+            }
+        }
+
+        // Ids, minted in product order (slot, then sequence).
+        planned = planned.enumerated()
+            .sorted { ($0.element.slot, $0.offset) < ($1.element.slot, $1.offset) }
+            .map(\.element)
+        let mintCount = planned.filter { if case .mint = $0.idPolicy { return true }; return false }.count
+        var minted: [String] = []
+        if mintCount > 0 {
+            var existing = doc.elementIds
+            guard let ids = mintUniqueIds(mintCount, existing: &existing, mint: { generateElementId() })
+            else { return }
+            minted = ids
+        }
+        var slots = Array(repeating: [Element](), count: n)
+        for p in planned {
+            let id: String?
+            switch p.idPolicy {
+            case .keep(let kept): id = kept
+            case .mint: id = minted.removeFirst()
+            }
+            if let e = booleanProduct(p.region, p.common, id: id, continuesPath: p.continuesPath,
+                                      options: options) {
+                slots[p.slot].append(e)
+            }
+        }
+        // Placement (S1 §5): each product in its slot; consumed operands go.
+        var slotOf: [Int: Int] = [:]
+        for (k, i) in indices.enumerated() { slotOf[i] = k }
+        var newKids: [Element] = []
+        var selected: [Int] = []
+        for (i, child) in kids.enumerated() {
+            if let k = slotOf[i] {
+                for e in slots[k] {
+                    selected.append(newKids.count)
+                    newKids.append(e)
+                }
+            } else {
+                newKids.append(child)
+            }
+        }
+        let newDoc = setChildrenOfPath(doc, parent, newKids)
+        model.editDocument(newDoc.replacing(selection: selected.map { .all(parent + [$0]) }))
     }
 
-    /// Excised for O96 (BOOLEAN S2 §3).
+    /// REPEAT BOOLEAN OPERATION (S2 §3): run the operation `lastOp` names on
+    /// the CURRENT selection, exactly as a click on its button would (a
+    /// `"<op>_compound"` name creates a compound, S3 §5). It runs only under
+    /// S2 §2's rule — something remembered and at least two selected — and is
+    /// exactly one undo step, because the operation it runs is (the action's
+    /// `snapshot` adds none on this route); a Repeat that changes nothing adds
+    /// no step.
     public func applyRepeatBooleanOperation(
         _ lastOp: String?, options: BooleanOptions = BooleanOptions()
     ) {
-        fatalError("excised for O96: BOOLEAN S2 §3 (Repeat Boolean Operation)")
+        guard let last = lastOp, model.document.selection.count >= 2 else { return }
+        let suffix = "_compound"
+        if last.hasSuffix(suffix) {
+            applyCompoundCreation(String(last.dropLast(suffix.count)))
+        } else {
+            applyDestructiveBoolean(last, options: options)
+        }
     }
 
     /// Build the document with `fill` applied to every selected element,
