@@ -138,7 +138,9 @@ case "$LAB" in
 esac
 mkdir -p "$LAB/scripts"
 cd "$LAB" || exit 1
-git init -q . 2>/dev/null
+# The lab's branch is NAMED. git's default branch name differs by version and config (Apple git 2.54: main, Homebrew 2.48: master), and PHASE 7
+# needs the seed commit, which carries the gate, on a branch the hook's fallback list ("origin/main", "main") does not name.
+git init -q -b lab . 2>/dev/null
 git config user.email "test@example.com"
 git config user.name "Test"
 git config commit.gpgsign false
