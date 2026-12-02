@@ -50,49 +50,436 @@ pub fn selection_has_mask(doc: &Document) -> bool {
     })
 }
 
-/// Excised for O96 (BOOLEAN S1 §2).
+/// BOOLEAN S1 §2 (MERGE's "matching fill"): two fills match when both are
+/// SOLID and equal in canonical form: the same 6-digit hex and the same alpha
+/// byte (colour alpha × fill opacity, rounded to 1/255). No fill never
+/// matches, not even another no fill. (Gradients are refused by the caller:
+/// a gradient never matches, not even an identical one.)
 fn fills_merge_equal(a: &Option<Fill>, b: &Option<Fill>) -> bool {
-    panic!("excised for O96: BOOLEAN S1 §2 (Destructive operations)")
+    fn key(f: &Fill) -> (String, u8) {
+        let alpha = (f.color.alpha() * f.opacity * 255.0).round().clamp(0.0, 255.0) as u8;
+        (f.color.to_hex(), alpha)
+    }
+    match (a, b) {
+        (Some(x), Some(y)) => key(x) == key(y),
+        _ => false,
+    }
 }
 
-/// Excised for O96 (BOOLEAN S4 §1).
+/// BOOLEAN S4 §1: the leaves of an operand, depth-first through groups, back
+/// to front. A leaf is its own one leaf; an empty group has none. A compound
+/// shape is a leaf here (it holds paint).
 fn operand_leaves(elem: &Rc<Element>) -> Vec<Rc<Element>> {
-    panic!("excised for O96: BOOLEAN S4 §1 (Group operand)")
+    if !elem.is_group_or_layer() {
+        return vec![elem.clone()];
+    }
+    elem.children().unwrap_or(&[]).iter().flat_map(operand_leaves).collect()
 }
 
-/// Excised for O96 (BOOLEAN S4 §1).
+/// Compose an outer transform over an inner one (inner applied first).
+fn compose_transforms(
+    outer: Option<&crate::geometry::element::Transform>,
+    inner: Option<&crate::geometry::element::Transform>,
+) -> Option<crate::geometry::element::Transform> {
+    match (outer, inner) {
+        (None, None) => None,
+        (Some(o), None) => Some(*o),
+        (None, Some(i)) => Some(*i),
+        (Some(o), Some(i)) => Some(o.multiply(i)),
+    }
+}
+
+/// BOOLEAN S4 §1: the PAINT SOURCE of an operand (its first paintable leaf,
+/// depth-first, back to front), with the opacity product and the transform
+/// composed along the chain from the operand down to it (the operand's own
+/// included). A leaf is its own source. An empty group has none.
+fn paint_chain(elem: &Element) -> Option<(&Element, f64, Option<crate::geometry::element::Transform>)> {
+    if !elem.is_group_or_layer() {
+        return Some((elem, elem.opacity(), elem.transform().copied()));
+    }
+    for child in elem.children().unwrap_or(&[]) {
+        if let Some((leaf, o, t)) = paint_chain(child) {
+            return Some((leaf, elem.opacity() * o, compose_transforms(elem.transform(), t.as_ref())));
+        }
+    }
+    None
+}
+
+/// BOOLEAN S4 §1 (ruled): opacity COMPOSES: the paint-source leaf's opacity ×
+/// that of every group between it and the operand, the operand included. A
+/// leaf's is its own; an empty group composes with nothing (its own).
 fn resolved_opacity(elem: &Element) -> f64 {
-    panic!("excised for O96: BOOLEAN S4 §1 (Group operand)")
+    paint_chain(elem).map(|(_, o, _)| o).unwrap_or_else(|| elem.opacity())
 }
 
-/// Excised for O96 (BOOLEAN S1 §4).
+/// BOOLEAN S1 §4 / S4 §1, §3: the fields an operand hands a product it
+/// designates. A leaf hands its own. A group hands its paint-source leaf's
+/// (its own name and id never ride), with opacity composed, the group's own
+/// blend mode (S4 §1, the open question taken as the current behaviour), and
+/// the transform composed down the chain (S5 §2, so points stay in place).
 fn source_common(elem: &Rc<Element>) -> crate::geometry::element::CommonProps {
-    panic!("excised for O96: BOOLEAN S1 §4 (Identity and fields)")
+    use crate::geometry::element::CommonProps;
+    if !elem.is_group_or_layer() {
+        return elem.common().clone();
+    }
+    match paint_chain(elem) {
+        Some((leaf, opacity, transform)) => {
+            let mut c = leaf.common().clone();
+            c.opacity = opacity;
+            c.mode = elem.mode();
+            c.transform = transform;
+            c
+        }
+        None => CommonProps {
+            opacity: elem.opacity(),
+            mode: elem.mode(),
+            transform: elem.transform().copied(),
+            ..CommonProps::default()
+        },
+    }
 }
 
-/// Excised for O96 (BOOLEAN S1 §4).
+/// The fields every leaf of an operand votes with (S4 §3: members vote in a
+/// group's place, at every depth), each leaf's transform composed through
+/// the groups above it so that all votes are in the operands' parent space.
+fn voter_commons(elem: &Rc<Element>) -> Vec<crate::geometry::element::CommonProps> {
+    if !elem.is_group_or_layer() {
+        return vec![elem.common().clone()];
+    }
+    let mut out = Vec::new();
+    for child in elem.children().unwrap_or(&[]) {
+        for mut v in voter_commons(child) {
+            v.transform = compose_transforms(elem.transform(), v.transform.as_ref());
+            out.push(v);
+        }
+    }
+    out
+}
+
+/// BOOLEAN S1 §4 (a merge: UNION, INTERSECTION, EXCLUDE and a MERGE result):
+/// - paint-side fields (opacity, blend mode) from the frontmost source;
+/// - `name` when every voter that HAS a name has the same one;
+/// - every other field (locked, visibility, transform, mask, tool origin)
+///   when every voter agrees, else its default;
+/// - `id` never: a result is fresh (the caller mints when it must).
+/// Voters are the sources' leaves at every depth (S4 §3).
 fn merged_common(
     sources: &[Rc<Element>],
     front: &Rc<Element>,
 ) -> crate::geometry::element::CommonProps {
-    panic!("excised for O96: BOOLEAN S1 §4 (Identity and fields)")
+    use crate::geometry::element::CommonProps;
+    let voters: Vec<CommonProps> = sources.iter().flat_map(voter_commons).collect();
+    let fc = source_common(front);
+    let mut out = CommonProps { opacity: fc.opacity, mode: fc.mode, ..CommonProps::default() };
+    if let Some(first) = voters.first() {
+        if voters.iter().all(|v| v.locked == first.locked) {
+            out.locked = first.locked;
+        }
+        if voters.iter().all(|v| v.visibility == first.visibility) {
+            out.visibility = first.visibility.clone();
+        }
+        if voters.iter().all(|v| v.transform == first.transform) {
+            out.transform = first.transform;
+        }
+        if voters.iter().all(|v| v.mask == first.mask) {
+            out.mask = first.mask.clone();
+        }
+        if voters.iter().all(|v| v.tool_origin == first.tool_origin) {
+            out.tool_origin = first.tool_origin.clone();
+        }
+    }
+    let leaves: Vec<Rc<Element>> = sources.iter().flat_map(operand_leaves).collect();
+    let names: Vec<&String> = leaves.iter().filter_map(|l| l.common().name.as_ref()).collect();
+    if let Some(n) = names.first() {
+        if names.iter().all(|m| m == n) {
+            out.name = Some((*n).clone());
+        }
+    }
+    out.id = None;
+    out
 }
 
-/// Excised for O96 (BOOLEAN S2 §6).
+/// BOOLEAN S2 §6 (Remove Redundant Points): no vertex is left within `tol`
+/// of the straight segment joining its two neighbours. Repeated until none
+/// is; a ring never drops below three vertices.
 fn collapse_collinear_points(ring: Vec<(f64, f64)>, tol: f64) -> Vec<(f64, f64)> {
-    panic!("excised for O96: BOOLEAN S2 §6 (Options)")
+    use crate::geometry::live::point_segment_distance;
+    let mut ring = ring;
+    loop {
+        let n = ring.len();
+        if n <= 3 {
+            return ring;
+        }
+        let hit = (0..n).find(|&i| {
+            let prev = ring[(i + n - 1) % n];
+            let next = ring[(i + 1) % n];
+            point_segment_distance(ring[i], prev, next) <= tol
+        });
+        match hit {
+            Some(i) => {
+                ring.remove(i);
+            }
+            None => return ring,
+        }
+    }
 }
 
-/// Excised for O96 (BOOLEAN S2 §5): the type is kept for the signatures that
-/// take it; it carries no fields.
+/// BOOLEAN S2 §5: the Boolean Options dialog's values, defaults from
+/// workspace/state.yaml's Boolean block.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BooleanOptions {}
+pub struct BooleanOptions {
+    /// Curve flattening tolerance, in points; clamped to 0.001–100 on use.
+    pub precision: f64,
+    /// Drop every vertex within Precision of its neighbours' segment.
+    pub remove_redundant_points: bool,
+    /// DIVIDE: delete each fragment whose designated operand has no fill and
+    /// no stroke.
+    pub divide_remove_unpainted: bool,
+    /// Stored and round-tripped; no simplify pass runs in this package.
+    pub apply_simplify_after_op: bool,
+    /// The simplify pass's tolerance (stored with the flag above).
+    pub simplify_precision: f64,
+}
 
 impl Default for BooleanOptions {
-    /// Excised for O96 (BOOLEAN S2 §5).
     fn default() -> Self {
-        panic!("excised for O96: BOOLEAN S2 §5 (Boolean Options dialog)")
+        Self {
+            precision: 0.0283,
+            remove_redundant_points: false,
+            divide_remove_unpainted: false,
+            apply_simplify_after_op: false,
+            simplify_precision: 0.5,
+        }
     }
+}
+
+// ── Boolean engine (BOOLEAN S1–S5) ──────────────────────────
+
+/// An operand's paint (S1 §4, S4 §1): its paint-source leaf's fill, stroke
+/// and gradients. An empty group supplies none.
+#[derive(Debug, Clone, Default)]
+struct BoolPaint {
+    fill: Option<Fill>,
+    stroke: Option<Stroke>,
+    fill_gradient: Option<Box<crate::geometry::element::Gradient>>,
+    stroke_gradient: Option<Box<crate::geometry::element::Gradient>>,
+}
+
+impl BoolPaint {
+    fn has_paint(&self) -> bool {
+        self.fill.is_some() || self.stroke.is_some()
+            || self.fill_gradient.is_some() || self.stroke_gradient.is_some()
+    }
+}
+
+fn paint_of(elem: &Element) -> BoolPaint {
+    match paint_chain(elem) {
+        Some((leaf, _, _)) => BoolPaint {
+            fill: leaf.fill().copied(),
+            stroke: leaf.stroke().copied(),
+            fill_gradient: leaf.fill_gradient().cloned().map(Box::new),
+            stroke_gradient: leaf.stroke_gradient().cloned().map(Box::new),
+        },
+        None => BoolPaint::default(),
+    }
+}
+
+/// Whether an element or anything it holds (group members, compound
+/// operands) carries an id: a fresh product is minted an id only when some
+/// element it replaces carried one (S1 §4).
+fn subtree_has_id(elem: &Element) -> bool {
+    use crate::geometry::live::LiveVariant;
+    if elem.common().id.is_some() {
+        return true;
+    }
+    match elem {
+        Element::Live(LiveVariant::CompoundShape(cs)) => cs.operands.iter().any(|o| subtree_has_id(o)),
+        _ => elem.children().map_or(false, |c| c.iter().any(|o| subtree_has_id(o))),
+    }
+}
+
+/// How a product is built from its rings.
+enum BoolTemplate {
+    /// A path survivor (or a fragment a path designates): stays a Path, its
+    /// subpaths replaced, even-odd (S1 §3).
+    Path(crate::geometry::element::PathElem),
+    /// Every other product: S1 §3's kind rule (1 ring Polygon, else Path).
+    Fresh { paint: BoolPaint, common: crate::geometry::element::CommonProps },
+}
+
+impl BoolTemplate {
+    fn common_mut(&mut self) -> &mut crate::geometry::element::CommonProps {
+        match self {
+            BoolTemplate::Path(p) => &mut p.common,
+            BoolTemplate::Fresh { common, .. } => common,
+        }
+    }
+}
+
+/// The template that continues an operand's identity and fields (a survivor,
+/// or a fragment it alone designates).
+fn continuing_template(elem: &Rc<Element>) -> BoolTemplate {
+    match elem.as_ref() {
+        Element::Path(p) => BoolTemplate::Path(p.clone()),
+        e if e.is_group_or_layer() => BoolTemplate::Fresh { paint: paint_of(e), common: source_common(elem) },
+        e => BoolTemplate::Fresh { paint: paint_of(e), common: e.common().clone() },
+    }
+}
+
+struct BoolProduct {
+    slot: usize,
+    rings: crate::algorithms::boolean::PolygonSet,
+    template: BoolTemplate,
+    mint: bool,
+}
+
+fn region_sub(
+    a: &crate::algorithms::boolean::PolygonSet,
+    b: &crate::algorithms::boolean::PolygonSet,
+) -> crate::algorithms::boolean::PolygonSet {
+    if a.is_empty() || b.is_empty() {
+        a.clone()
+    } else {
+        crate::algorithms::boolean::boolean_subtract(a, b)
+    }
+}
+
+fn region_int(
+    a: &crate::algorithms::boolean::PolygonSet,
+    b: &crate::algorithms::boolean::PolygonSet,
+) -> crate::algorithms::boolean::PolygonSet {
+    if a.is_empty() || b.is_empty() {
+        Vec::new()
+    } else {
+        crate::algorithms::boolean::boolean_intersect(a, b)
+    }
+}
+
+fn region_union_all(sets: &[crate::algorithms::boolean::PolygonSet]) -> crate::algorithms::boolean::PolygonSet {
+    use crate::geometry::live::region_union;
+    sets.iter().fold(Vec::new(), |acc, s| region_union(&acc, s))
+}
+
+fn region_is_empty(ps: &crate::algorithms::boolean::PolygonSet) -> bool {
+    crate::geometry::live::clean_rings(ps).is_empty()
+}
+
+/// Whether two clean regions share at least one point (S1 §2, MERGE: a
+/// corner contact joins).
+fn regions_touch(a: &crate::algorithms::boolean::PolygonSet, b: &crate::algorithms::boolean::PolygonSet) -> bool {
+    use crate::algorithms::boolean::boolean_intersect;
+    use crate::geometry::live::point_segment_distance;
+    let near = |p: (f64, f64), set: &crate::algorithms::boolean::PolygonSet| {
+        set.iter().any(|r| {
+            let n = r.len();
+            (0..n).any(|i| point_segment_distance(p, r[i], r[(i + 1) % n]) <= 1e-7)
+        })
+    };
+    if a.iter().flatten().any(|&p| near(p, b)) || b.iter().flatten().any(|&p| near(p, a)) {
+        return true;
+    }
+    !region_is_empty(&boolean_intersect(a, b))
+}
+
+/// The selected operands of a boolean or Make: two or more siblings of one
+/// Group or Layer, of kinds that cover a region. `None` is a no-op (S1 O-2:
+/// different parents change nothing).
+fn sibling_operands(doc: &Document) -> Option<(ElementPath, Vec<usize>, Vec<Rc<Element>>)> {
+    use crate::geometry::live::LiveVariant;
+    let mut paths: Vec<ElementPath> = doc.selection.iter().map(|es| es.path.clone()).collect();
+    paths.sort();
+    paths.dedup();
+    if paths.len() < 2 || paths.iter().any(|p| p.len() < 2) {
+        return None;
+    }
+    let parent: ElementPath = paths[0][..paths[0].len() - 1].to_vec();
+    if paths.iter().any(|p| p[..p.len() - 1] != parent[..]) {
+        return None;
+    }
+    let kids = doc.get_element(&parent)?.children()?;
+    let mut slots = Vec::new();
+    let mut elems = Vec::new();
+    for p in &paths {
+        let i = *p.last().expect("non-empty path");
+        let e = kids.get(i)?;
+        let eligible = matches!(
+            e.as_ref(),
+            Element::Rect(_) | Element::Ellipse(_) | Element::Polygon(_) | Element::Polyline(_)
+                | Element::Path(_) | Element::Group(_) | Element::Live(LiveVariant::CompoundShape(_))
+        );
+        if eligible {
+            slots.push(i);
+            elems.push(e.clone());
+        }
+    }
+    if elems.len() < 2 {
+        return None;
+    }
+    Some((parent, slots, elems))
+}
+
+/// Turn a product's parent-space rings into its element: points mapped
+/// through the inverse of the transform it carries (S5 §2), redundant points
+/// removed when asked (S2 §6), self-touching rings split and zero-area rings
+/// dropped (S1 §3). `None`: the product's region is empty, so no product.
+fn build_product(
+    rings: &crate::algorithms::boolean::PolygonSet,
+    mut template: BoolTemplate,
+    collapse_tol: Option<f64>,
+) -> Option<Element> {
+    use crate::geometry::element::FillRule;
+    use crate::geometry::live::{clean_rings, rings_to_element, rings_to_path_commands};
+    let mut local = rings.clone();
+    let carried = template.common_mut().transform;
+    if let Some(t) = carried {
+        match t.inverse() {
+            Some(inv) => local = crate::geometry::path_ops::transform_polygon_set(&local, &inv),
+            None => template.common_mut().transform = None,
+        }
+    }
+    if let Some(tol) = collapse_tol {
+        local = local.into_iter().map(|r| collapse_collinear_points(r, tol)).collect();
+    }
+    let local = clean_rings(&local);
+    if local.is_empty() {
+        return None;
+    }
+    Some(match template {
+        BoolTemplate::Path(mut p) => {
+            p.d = rings_to_path_commands(&local);
+            p.fill_rule = FillRule::EvenOdd;
+            Element::Path(p)
+        }
+        BoolTemplate::Fresh { paint, common } => rings_to_element(
+            local, paint.fill, paint.stroke, paint.fill_gradient, paint.stroke_gradient, common,
+        ),
+    })
+}
+
+/// Replace the element at `path` with `items` (in place, in order), shifting
+/// every recorded sibling-or-deeper path that sits after it. Returns the
+/// items' new paths, or `None` when the parent holds no children list.
+fn splice_in_place(
+    doc: &mut Document,
+    path: &ElementPath,
+    items: Vec<Rc<Element>>,
+    recorded: &mut [ElementPath],
+) -> Option<Vec<ElementPath>> {
+    let depth = path.len() - 1;
+    let parent: ElementPath = path[..depth].to_vec();
+    let idx = path[depth];
+    let k = items.len();
+    let kids = doc.get_element_mut(&parent)?.children_mut()?;
+    if idx >= kids.len() {
+        return None;
+    }
+    kids.splice(idx..idx + 1, items);
+    for q in recorded.iter_mut() {
+        if q.len() > depth && q[..depth] == parent[..] && q[depth] > idx {
+            q[depth] = q[depth] + k - 1;
+        }
+    }
+    Some((0..k).map(|j| { let mut p = parent.clone(); p.push(idx + j); p }).collect())
 }
 
 /// Find the first id-bearing element named `id`, searching `doc.symbols`
@@ -1732,22 +2119,120 @@ impl Controller {
         model.edit_document(new_doc);
     }
 
-    /// Excised for O96 (BOOLEAN S3 §2).
+    /// BOOLEAN S3 §2: Make Compound Shape is a UNION compound.
     pub fn make_compound_shape(model: &mut Model) {
-        panic!("excised for O96: BOOLEAN S3 §2 (Make Compound Shape)")
+        Self::make_compound_shape_with_op(model, crate::geometry::live::CompoundOperation::Union)
     }
 
-    /// Excised for O96 (BOOLEAN S3 §2).
+    /// BOOLEAN S3 §2 (Make, and the panel's Alt/Option-click): the selected
+    /// siblings leave their parent, in order, and become the operands of one
+    /// compound shape standing in the FRONTMOST operand's slot. The compound
+    /// wears the frontmost operand's paint (fill, stroke, opacity, blend mode;
+    /// S4 §1 for a group), every other field at its default, and a fresh id
+    /// (minted when some operand carried an id). It alone is selected; one
+    /// undo step. Fewer than two siblings of one parent: no-op.
     pub fn make_compound_shape_with_op(
         model: &mut Model,
         operation: crate::geometry::live::CompoundOperation,
     ) {
-        panic!("excised for O96: BOOLEAN S3 §2 (Make Compound Shape)")
+        use crate::geometry::element::CommonProps;
+        use crate::geometry::live::{CompoundShape, LiveVariant};
+        let doc = model.document();
+        let Some((parent, slots, elems)) = sibling_operands(doc) else { return };
+        let front = elems.last().expect("two or more operands").clone();
+        let paint = paint_of(&front);
+        let sc = source_common(&front);
+        let mut common = CommonProps { opacity: sc.opacity, mode: sc.mode, ..CommonProps::default() };
+        if elems.iter().any(|e| subtree_has_id(e)) {
+            let mut existing = doc.element_ids();
+            let mut mint = || crate::document::artboard::generate_element_id(None);
+            let Some(ids) = crate::document::artboard::mint_unique_ids(1, &mut existing, &mut mint) else { return };
+            common.id = ids.into_iter().next();
+        }
+        let compound = Element::Live(LiveVariant::CompoundShape(CompoundShape {
+            operation,
+            operands: elems.clone(),
+            fill: paint.fill,
+            stroke: paint.stroke,
+            common,
+        }));
+        let n = slots.len();
+        let at = slots[n - 1] + 1 - n;
+        let mut new_doc = doc.clone();
+        let Some(kids) = new_doc.get_element_mut(&parent).and_then(|e| e.children_mut()) else { return };
+        let kept: Vec<Rc<Element>> = kids
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !slots.contains(i))
+            .map(|(_, c)| c.clone())
+            .collect();
+        *kids = kept;
+        kids.insert(at, Rc::new(compound));
+        let mut path = parent.clone();
+        path.push(at);
+        new_doc.selection = vec![ElementSelection::all(path)];
+        model.edit_document(new_doc);
     }
 
-    /// Excised for O96 (BOOLEAN S3 §4).
+    /// BOOLEAN S3 §4: every compound shape in the selection (reached through
+    /// selected groups and layers) is replaced, in its slot, by its operands
+    /// in operand order, each keeping every field of its own (its own opacity
+    /// included; the wrapper's paint is discarded). The released operands are
+    /// selected. One undo step; no compound: no-op.
     pub fn release_compound_shape(model: &mut Model) {
-        panic!("excised for O96: BOOLEAN S3 §4 (Release)")
+        use crate::geometry::live::{LiveElement, LiveVariant};
+        let doc = model.document();
+        fn compounds(elem: &Element, path: &ElementPath, out: &mut Vec<ElementPath>) {
+            match elem {
+                Element::Live(LiveVariant::CompoundShape(_)) => out.push(path.clone()),
+                Element::Group(_) | Element::Layer(_) => {
+                    for (i, c) in elem.children().unwrap_or(&[]).iter().enumerate() {
+                        let mut p = path.clone();
+                        p.push(i);
+                        compounds(c, &p, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut paths: Vec<ElementPath> = Vec::new();
+        for es in &doc.selection {
+            if let Some(elem) = doc.get_element(&es.path) {
+                compounds(elem, &es.path, &mut paths);
+            }
+        }
+        paths.sort();
+        paths.dedup();
+        if paths.is_empty() {
+            return;
+        }
+        let mut new_doc = doc.clone();
+        let mut selected: Vec<ElementPath> = Vec::new();
+        for path in paths.iter().rev() {
+            let Some(Element::Live(LiveVariant::CompoundShape(cs))) = new_doc.get_element(path).cloned() else {
+                continue;
+            };
+            // A compound's own transform (outside S3's fixtures) is composed
+            // into each operand so that nothing moves.
+            let operands: Vec<Rc<Element>> = cs
+                .release()
+                .into_iter()
+                .map(|o| match cs.common.transform {
+                    Some(t) => {
+                        let mut e = (*o).clone();
+                        e.common_mut().transform = compose_transforms(Some(&t), o.transform());
+                        Rc::new(e)
+                    }
+                    None => o,
+                })
+                .collect();
+            if let Some(new_paths) = splice_in_place(&mut new_doc, path, operands, &mut selected) {
+                selected.extend(new_paths);
+            }
+        }
+        selected.sort();
+        new_doc.selection = selected.into_iter().map(ElementSelection::all).collect();
+        model.edit_document(new_doc);
     }
 
     /// RELEASE TRANSFORM (council 2026-10-16, ruling 4; route 4 slice 3): every
@@ -1792,36 +2277,313 @@ impl Controller {
         model.edit_document(new_doc);
     }
 
-    /// Excised for O96 (BOOLEAN S3 §3).
+    /// [`Self::expand_compound_shape_minting`] with the document's id source.
     pub fn expand_compound_shape(model: &mut Model) {
-        panic!("excised for O96: BOOLEAN S3 §3 (Expand)")
+        let mut mint = || crate::document::artboard::generate_element_id(None);
+        Self::expand_compound_shape_minting(model, &mut mint)
     }
 
-    /// Excised for O96 (BOOLEAN S3 §3).
+    /// BOOLEAN S3 §3: every SELECTED compound shape is replaced, in its slot,
+    /// by its expansion (`LiveElement::expand`): one product per connected
+    /// piece of R(c), wearing the compound's paint and fields. One piece
+    /// keeps the compound's id; two or more are each minted here, in document
+    /// order, distinct from every live id. An empty compound is deleted. The
+    /// products alone are selected (any other selected element leaves the
+    /// selection). One undo step; no selected compound: no-op.
     pub fn expand_compound_shape_minting(
         model: &mut Model,
         mint: &mut dyn FnMut() -> String,
     ) {
-        panic!("excised for O96: BOOLEAN S3 §3 (Expand)")
+        use crate::geometry::live::{LiveElement, LiveVariant, DEFAULT_PRECISION};
+        let doc = model.document();
+        let mut paths: Vec<ElementPath> = doc
+            .selection
+            .iter()
+            .map(|es| es.path.clone())
+            .filter(|p| p.len() >= 2)
+            .filter(|p| matches!(doc.get_element(p), Some(Element::Live(LiveVariant::CompoundShape(_)))))
+            .collect();
+        paths.sort();
+        paths.dedup();
+        if paths.is_empty() {
+            return;
+        }
+        let mut expansions: Vec<Vec<Element>> = Vec::new();
+        for p in &paths {
+            let Some(Element::Live(LiveVariant::CompoundShape(cs))) = doc.get_element(p) else { return };
+            expansions.push(cs.expand(DEFAULT_PRECISION).into_iter().map(|e| (*e).clone()).collect());
+        }
+        // Mint, in document order, for every compound that split.
+        let count: usize = expansions.iter().filter(|x| x.len() > 1).map(|x| x.len()).sum();
+        let mut existing = doc.element_ids();
+        let Some(ids) = crate::document::artboard::mint_unique_ids(count, &mut existing, mint) else { return };
+        let mut ids = ids.into_iter();
+        for x in expansions.iter_mut().filter(|x| x.len() > 1) {
+            for e in x.iter_mut() {
+                e.common_mut().id = ids.next();
+            }
+        }
+        let mut new_doc = doc.clone();
+        let mut selected: Vec<ElementPath> = Vec::new();
+        for (p, x) in paths.iter().zip(expansions).rev() {
+            let items: Vec<Rc<Element>> = x.into_iter().map(Rc::new).collect();
+            if let Some(new_paths) = splice_in_place(&mut new_doc, p, items, &mut selected) {
+                selected.extend(new_paths);
+            }
+        }
+        selected.sort();
+        new_doc.selection = selected.into_iter().map(ElementSelection::all).collect();
+        model.edit_document(new_doc);
     }
 
-    /// Excised for O96 (BOOLEAN S1 §2).
+    /// [`Self::apply_destructive_boolean_minting`] with the document's id
+    /// source.
     pub fn apply_destructive_boolean(
         model: &mut Model,
         op_name: &str,
         options: &BooleanOptions,
     ) {
-        panic!("excised for O96: BOOLEAN S1 §2 (Destructive operations)")
+        let mut mint = || crate::document::artboard::generate_element_id(None);
+        Self::apply_destructive_boolean_minting(model, op_name, options, &mut mint)
     }
 
-    /// Excised for O96 (BOOLEAN S1 §2).
+    /// BOOLEAN S1 §2–§5 (with S2 §4, S4, S5): one of the nine destructive
+    /// operations over the selected siblings, back to front.
+    ///
+    /// - union / intersection / exclude: one fresh RESULT, at the frontmost
+    ///   operand's slot, in its paint, fields by unanimity (S1 §4);
+    /// - subtract_front: every operand behind the front survives, minus it;
+    /// - subtract_back: the front survives, minus everything behind it;
+    /// - crop: every operand behind the front survives, clipped to it;
+    /// - trim: every operand survives as its visible part;
+    /// - merge: trim, then touching survivors with matching solid fills join
+    ///   into one fresh result at the frontmost member's slot;
+    /// - divide: the fragments of the incremental split (S1 §5), each in its
+    ///   designated (frontmost covering) operand's paint and fields, under
+    ///   the cardinality law.
+    ///
+    /// Products with an empty region are not made. The products alone are
+    /// selected; one undo step. An unknown operation, fewer than two eligible
+    /// sibling operands, or operands under different parents: no-op.
     pub fn apply_destructive_boolean_minting(
         model: &mut Model,
         op_name: &str,
         options: &BooleanOptions,
         mint: &mut dyn FnMut() -> String,
     ) {
-        panic!("excised for O96: BOOLEAN S1 §2 (Destructive operations)")
+        use crate::algorithms::boolean::PolygonSet;
+        use crate::geometry::live::{apply_operation, element_region, CompoundOperation, DEFAULT_PRECISION};
+        const OPS: [&str; 9] = [
+            "union", "intersection", "exclude", "subtract_front", "subtract_back",
+            "crop", "trim", "merge", "divide",
+        ];
+        if !OPS.contains(&op_name) {
+            return;
+        }
+        let doc = model.document();
+        let Some((parent, slots, elems)) = sibling_operands(doc) else { return };
+        let precision = if options.precision.is_finite() {
+            options.precision.clamp(0.001, 100.0)
+        } else {
+            DEFAULT_PRECISION
+        };
+        let collapse = if options.remove_redundant_points { Some(precision) } else { None };
+        let n = elems.len();
+        let front = elems[n - 1].clone();
+        let front_slot = slots[n - 1];
+        let regions: Vec<PolygonSet> = elems.iter().map(|e| element_region(e, precision)).collect();
+        let any_id = |members: &[Rc<Element>]| members.iter().any(|e| subtree_has_id(e));
+        let fresh = |members: &[Rc<Element>], front: &Rc<Element>| BoolTemplate::Fresh {
+            paint: paint_of(front),
+            common: merged_common(members, front),
+        };
+
+        let mut products: Vec<BoolProduct> = Vec::new();
+        match op_name {
+            "union" | "intersection" | "exclude" => {
+                let op = match op_name {
+                    "union" => CompoundOperation::Union,
+                    "intersection" => CompoundOperation::Intersection,
+                    _ => CompoundOperation::Exclude,
+                };
+                products.push(BoolProduct {
+                    slot: front_slot,
+                    rings: apply_operation(op, &regions),
+                    template: fresh(&elems[..], &front),
+                    mint: any_id(&elems[..]),
+                });
+            }
+            "subtract_front" | "crop" => {
+                for i in 0..n - 1 {
+                    let rings = if op_name == "crop" {
+                        region_int(&regions[i], &regions[n - 1])
+                    } else {
+                        region_sub(&regions[i], &regions[n - 1])
+                    };
+                    products.push(BoolProduct {
+                        slot: slots[i], rings, template: continuing_template(&elems[i]), mint: false,
+                    });
+                }
+            }
+            "subtract_back" => {
+                let behind = region_union_all(&regions[..n - 1]);
+                products.push(BoolProduct {
+                    slot: front_slot,
+                    rings: region_sub(&regions[n - 1], &behind),
+                    template: continuing_template(&front),
+                    mint: false,
+                });
+            }
+            "trim" | "merge" => {
+                let visible: Vec<PolygonSet> = (0..n)
+                    .map(|i| region_sub(&regions[i], &region_union_all(&regions[i + 1..])))
+                    .collect();
+                if op_name == "trim" {
+                    for i in 0..n {
+                        products.push(BoolProduct {
+                            slot: slots[i], rings: visible[i].clone(),
+                            template: continuing_template(&elems[i]), mint: false,
+                        });
+                    }
+                } else {
+                    // Union-find over the survivors that touch with matching
+                    // solid fills (a gradient never matches).
+                    let paints: Vec<BoolPaint> = elems.iter().map(|e| paint_of(e)).collect();
+                    let cleaned: Vec<PolygonSet> =
+                        visible.iter().map(crate::geometry::live::clean_rings).collect();
+                    let mut root: Vec<usize> = (0..n).collect();
+                    fn find(root: &mut Vec<usize>, i: usize) -> usize {
+                        let mut i = i;
+                        while root[i] != i {
+                            root[i] = root[root[i]];
+                            i = root[i];
+                        }
+                        i
+                    }
+                    for i in 0..n {
+                        for j in (i + 1)..n {
+                            let matching = paints[i].fill_gradient.is_none()
+                                && paints[j].fill_gradient.is_none()
+                                && fills_merge_equal(&paints[i].fill, &paints[j].fill);
+                            if matching
+                                && !cleaned[i].is_empty()
+                                && !cleaned[j].is_empty()
+                                && regions_touch(&cleaned[i], &cleaned[j])
+                            {
+                                let (ri, rj) = (find(&mut root, i), find(&mut root, j));
+                                if ri != rj {
+                                    root[ri.min(rj)] = ri.max(rj);
+                                }
+                            }
+                        }
+                    }
+                    let comps: Vec<usize> = (0..n).map(|i| find(&mut root, i)).collect();
+                    for i in 0..n {
+                        let members: Vec<usize> = (0..n).filter(|&j| comps[j] == comps[i]).collect();
+                        if members.len() < 2 {
+                            products.push(BoolProduct {
+                                slot: slots[i], rings: visible[i].clone(),
+                                template: continuing_template(&elems[i]), mint: false,
+                            });
+                        } else if *members.last().expect("members") == i {
+                            // The cluster's result, at its frontmost member's slot.
+                            let member_elems: Vec<Rc<Element>> = members.iter().map(|&j| elems[j].clone()).collect();
+                            let member_sets: Vec<PolygonSet> = members.iter().map(|&j| visible[j].clone()).collect();
+                            products.push(BoolProduct {
+                                slot: slots[i],
+                                rings: region_union_all(&member_sets),
+                                template: fresh(&member_elems[..], &elems[i]),
+                                mint: any_id(&member_elems[..]),
+                            });
+                        }
+                    }
+                }
+            }
+            "divide" => {
+                // The incremental split (S1 §5): each operand, back to front,
+                // splits every piece so far into its overlap with it (now
+                // designated by it) and the remainder, in place; what it
+                // covers of nothing behind it is appended.
+                let mut frags: Vec<(PolygonSet, usize)> = Vec::new();
+                for k in 0..n {
+                    let rk = &regions[k];
+                    let mut next: Vec<(PolygonSet, usize)> = Vec::new();
+                    for (piece, d) in frags {
+                        let overlap = region_int(&piece, rk);
+                        if region_is_empty(&overlap) {
+                            next.push((piece, d));
+                            continue;
+                        }
+                        next.push((overlap, k));
+                        let rest = region_sub(&piece, rk);
+                        if !region_is_empty(&rest) {
+                            next.push((rest, d));
+                        }
+                    }
+                    let fresh_part = region_sub(rk, &region_union_all(&regions[..k]));
+                    if !region_is_empty(&fresh_part) {
+                        next.push((fresh_part, k));
+                    }
+                    frags = next;
+                }
+                if options.divide_remove_unpainted {
+                    let painted: Vec<bool> = elems.iter().map(|e| paint_of(e).has_paint()).collect();
+                    frags.retain(|(_, d)| painted[*d]);
+                }
+                // The cardinality law: an operand designating ONE fragment
+                // hands it its identity (or its lack of one); designating
+                // two or more, each is minted.
+                let mut designations = vec![0usize; n];
+                for (_, d) in &frags {
+                    designations[*d] += 1;
+                }
+                for (rings, d) in frags {
+                    let mut template = continuing_template(&elems[d]);
+                    let split = designations[d] > 1;
+                    if split {
+                        template.common_mut().id = None;
+                    }
+                    products.push(BoolProduct { slot: front_slot, rings, template, mint: split });
+                }
+            }
+            _ => return,
+        }
+
+        // Build, in final document order (by slot, then creation order).
+        products.sort_by_key(|p| p.slot);
+        let mut built: Vec<(usize, Element, bool)> = Vec::new();
+        for p in products {
+            if let Some(e) = build_product(&p.rings, p.template, collapse) {
+                built.push((p.slot, e, p.mint));
+            }
+        }
+        let count = built.iter().filter(|b| b.2).count();
+        let mut existing = doc.element_ids();
+        let Some(ids) = crate::document::artboard::mint_unique_ids(count, &mut existing, mint) else { return };
+        let mut ids = ids.into_iter();
+        for b in built.iter_mut().filter(|b| b.2) {
+            b.1.common_mut().id = ids.next();
+        }
+
+        let mut new_doc = doc.clone();
+        let Some(kids) = new_doc.get_element_mut(&parent).and_then(|e| e.children_mut()) else { return };
+        let old: Vec<Rc<Element>> = std::mem::take(kids);
+        let mut selected: Vec<ElementPath> = Vec::new();
+        let mut built = built.into_iter().peekable();
+        for (i, child) in old.into_iter().enumerate() {
+            if slots.contains(&i) {
+                while let Some((_, e, _)) = built.next_if(|b| b.0 == i) {
+                    let mut p = parent.clone();
+                    p.push(kids.len());
+                    selected.push(p);
+                    kids.push(Rc::new(e));
+                }
+            } else {
+                kids.push(child);
+            }
+        }
+        new_doc.selection = selected.into_iter().map(ElementSelection::all).collect();
+        model.edit_document(new_doc);
     }
 
     /// Ungroup all unlocked Group elements in the entire document, where
@@ -6810,6 +7572,11 @@ mod tests {
 /// legislates, so a fixture that decayed to defaults could not pass on
 /// nothing) and the MANDATORY GEOMETRY PAIRING (at least one assertion on
 /// where the result's geometry actually landed).
+/// BOOLEAN S1–S5 §9 events (spec_inputs/BOOLEAN-S*-interaction-spec.md).
+#[cfg(test)]
+#[path = "boolean_spec_tests.rs"]
+mod boolean_spec_tests;
+
 #[cfg(test)]
 mod preservation_law_tests {
     use super::*;

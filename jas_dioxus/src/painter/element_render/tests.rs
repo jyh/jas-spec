@@ -403,7 +403,6 @@ fn reference_docs_match_goldens() {
 
 /// The boolean documents of `reference_docs_match_goldens` (O96 BOOLEAN).
 #[test]
-#[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
 fn reference_docs_match_goldens_boolean_subset() {
     reference_docs_match(O96Half::BooleanSubset);
 }
@@ -429,7 +428,6 @@ fn reference_docs_are_deterministic() {
 
 /// The boolean documents of `reference_docs_are_deterministic` (O96 BOOLEAN).
 #[test]
-#[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
 fn reference_docs_are_deterministic_boolean_subset() {
     reference_docs_deterministic(O96Half::BooleanSubset);
 }

@@ -494,19 +494,28 @@ pub struct CompoundShape {
 }
 
 impl CompoundShape {
-    /// Excised for O96 (BOOLEAN S5 §1).
+    /// R(c), the compound's region in its OWN coordinates (BOOLEAN S3 §1,
+    /// S5 §1): the operation over its operands' regions, each operand read in
+    /// the compound's coordinates, i.e. through the operand's own transform.
+    /// Derived, never stored: recomputed on every call.
     pub fn evaluate(&self, precision: f64) -> PolygonSet {
-        panic!("excised for O96: BOOLEAN S5 §1 (Region)")
+        let mut visiting = VisitSet::new();
+        self.evaluate_with(precision, &NullResolver, &mut visiting)
     }
 
-    /// Excised for O96 (BOOLEAN S5 §1).
+    /// [`Self::evaluate`], resolving by-id operands through `resolver`.
     pub fn evaluate_with(
         &self,
         precision: f64,
         resolver: &dyn ElementResolver,
         visiting: &mut VisitSet,
     ) -> PolygonSet {
-        panic!("excised for O96: BOOLEAN S5 §1 (Region)")
+        let sets: Vec<PolygonSet> = self
+            .operands
+            .iter()
+            .map(|o| element_region_with(o, precision, resolver, visiting))
+            .collect();
+        apply_operation(self.operation, &sets)
     }
 }
 
@@ -524,14 +533,33 @@ impl LiveElement for CompoundShape {
         bounds_of_polygon_set(&self.evaluate(DEFAULT_PRECISION))
     }
 
-    /// Excised for O96 (BOOLEAN S3 §3).
+    /// BOOLEAN S3 §3: one product per CONNECTED PIECE of R(c), each by S1 §3's
+    /// kind rule (one ring → Polygon; a piece with holes → one even-odd Path),
+    /// straight segments, no refit. Every piece copies the compound's fields
+    /// and wears its own paint. One piece keeps the compound's id (1 → 1);
+    /// with two or more, no piece may wear it, so each is returned id-less
+    /// and the caller, which holds the document's id space, mints.
+    /// An empty R(c) expands to nothing.
     fn expand(&self, precision: f64) -> Vec<Rc<Element>> {
-        panic!("excised for O96: BOOLEAN S3 §3 (Expand)")
+        let rings = clean_rings(&self.evaluate(precision));
+        let pieces = group_pieces(&rings);
+        let split = pieces.len() > 1;
+        pieces
+            .into_iter()
+            .map(|piece| {
+                let mut common = self.common.clone();
+                if split {
+                    common.id = None;
+                }
+                Rc::new(rings_to_element(piece, self.fill, self.stroke, None, None, common))
+            })
+            .collect()
     }
 
-    /// Excised for O96 (BOOLEAN S3 §4).
+    /// BOOLEAN S3 §4: the operands, verbatim and in operand-list order. The
+    /// wrapper's paint (fill, stroke, opacity, blend mode) is discarded.
     fn release(&self) -> Vec<Rc<Element>> {
-        panic!("excised for O96: BOOLEAN S3 §4 (Release)")
+        self.operands.clone()
     }
 }
 
@@ -1368,9 +1396,298 @@ fn segments_for_arc(radius: f64, precision: f64) -> usize {
     approx.ceil().max(8.0) as usize
 }
 
-/// Excised for O96 (BOOLEAN S1 §2).
+/// The region operations of BOOLEAN S1 §2 (and S3 §1 for the subtract) over
+/// operand regions given back to front, through the kept region algorithm:
+/// - union: ∪ R(ei);
+/// - intersection: ∩ R(ei);
+/// - exclude: the points covered by an ODD number of operands (S1 §7 A3),
+///   which is the pairwise symmetric difference folded over the list;
+/// - subtract_front: (∪ over i < n of R(ei)) \ R(en) (S3 §7 A24).
+///
+/// A lone operand is returned as it is (no operation runs over it), and an
+/// empty list is the empty region.
 pub(crate) fn apply_operation(op: CompoundOperation, operands: &[PolygonSet]) -> PolygonSet {
-    panic!("excised for O96: BOOLEAN S1 §2 (Destructive operations)")
+    use crate::algorithms::boolean::{boolean_exclude, boolean_intersect, boolean_subtract};
+    let Some((first, rest)) = operands.split_first() else {
+        return PolygonSet::new();
+    };
+    match op {
+        CompoundOperation::Union => rest.iter().fold(first.clone(), |acc, o| region_union(&acc, o)),
+        CompoundOperation::Intersection => rest.iter().fold(first.clone(), |acc, o| {
+            if acc.is_empty() || o.is_empty() {
+                PolygonSet::new()
+            } else {
+                boolean_intersect(&acc, o)
+            }
+        }),
+        CompoundOperation::Exclude => rest.iter().fold(first.clone(), |acc, o| {
+            if o.is_empty() {
+                acc
+            } else if acc.is_empty() {
+                o.clone()
+            } else {
+                boolean_exclude(&acc, o)
+            }
+        }),
+        CompoundOperation::SubtractFront => {
+            if rest.is_empty() {
+                return first.clone();
+            }
+            let (front, backs) = operands.split_last().expect("two or more operands");
+            let back = apply_operation(CompoundOperation::Union, backs);
+            if back.is_empty() || front.is_empty() {
+                back
+            } else {
+                boolean_subtract(&back, front)
+            }
+        }
+    }
+}
+
+/// `a ∪ b`, with an empty side passed through untouched.
+pub(crate) fn region_union(a: &PolygonSet, b: &PolygonSet) -> PolygonSet {
+    if b.is_empty() {
+        a.clone()
+    } else if a.is_empty() {
+        b.clone()
+    } else {
+        crate::algorithms::boolean::boolean_union(a, b)
+    }
+}
+
+/// The region an element covers in its PARENT's coordinates (BOOLEAN S1 §1,
+/// S4 §1, S5 §1): its own outline read under its fill rule, mapped through
+/// its own transform. A group's (or layer's) region is the UNION of its
+/// members' regions at every depth, each member through its own transform;
+/// an empty group's is empty. A compound shape's is R(c).
+pub(crate) fn element_region_with(
+    elem: &Element,
+    precision: f64,
+    resolver: &dyn ElementResolver,
+    visiting: &mut VisitSet,
+) -> PolygonSet {
+    let local = match elem {
+        Element::Group(_) | Element::Layer(_) => {
+            let mut acc = PolygonSet::new();
+            for child in elem.children().unwrap_or(&[]) {
+                let r = element_region_with(child, precision, resolver, visiting);
+                acc = region_union(&acc, &r);
+            }
+            acc
+        }
+        Element::Live(LiveVariant::CompoundShape(cs)) => cs.evaluate_with(precision, resolver, visiting),
+        _ => element_to_polygon_set_with(elem, precision, resolver, visiting),
+    };
+    match elem.transform() {
+        Some(t) if !local.is_empty() => crate::geometry::path_ops::transform_polygon_set(&local, t),
+        _ => local,
+    }
+}
+
+/// [`element_region_with`] with no resolver.
+pub(crate) fn element_region(elem: &Element, precision: f64) -> PolygonSet {
+    let mut visiting = VisitSet::new();
+    element_region_with(elem, precision, &NullResolver, &mut visiting)
+}
+
+// ---------------------------------------------------------------------------
+// Ring helpers shared by the boolean products (BOOLEAN S1 §3, S3 §3)
+// ---------------------------------------------------------------------------
+
+/// Shoelace signed area of one ring.
+pub(crate) fn ring_signed_area(ring: &[(f64, f64)]) -> f64 {
+    let n = ring.len();
+    if n < 3 {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for i in 0..n {
+        let (x1, y1) = ring[i];
+        let (x2, y2) = ring[(i + 1) % n];
+        sum += x1 * y2 - x2 * y1;
+    }
+    sum / 2.0
+}
+
+fn ring_perimeter(ring: &[(f64, f64)]) -> f64 {
+    let n = ring.len();
+    (0..n)
+        .map(|i| {
+            let (x1, y1) = ring[i];
+            let (x2, y2) = ring[(i + 1) % n];
+            ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt()
+        })
+        .sum()
+}
+
+/// A ring of zero area within rounding (S1 §1's zero-area DECISION read under
+/// §T's TR5): fewer than three vertices, or an area so small against its
+/// perimeter that every point of it lies within 1e-7 of its boundary.
+pub(crate) fn ring_is_degenerate(ring: &[(f64, f64)]) -> bool {
+    ring.len() < 3 || ring_signed_area(ring).abs() <= 1e-7 * ring_perimeter(ring).max(1e-12)
+}
+
+fn same_point(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 - b.0).abs() <= 1e-9 && (a.1 - b.1).abs() <= 1e-9
+}
+
+/// S1 §3 item 2: a boundary that touches itself at a point is split there
+/// into two rings (recursively, at every such point).
+pub(crate) fn split_self_touching(ring: &[(f64, f64)]) -> Vec<Vec<(f64, f64)>> {
+    let n = ring.len();
+    for i in 0..n {
+        for j in (i + 1)..n {
+            if same_point(ring[i], ring[j]) {
+                let a: Vec<(f64, f64)> = ring[i..j].to_vec();
+                let b: Vec<(f64, f64)> = ring[j..].iter().chain(ring[..i].iter()).copied().collect();
+                let mut out = split_self_touching(&a);
+                out.extend(split_self_touching(&b));
+                return out;
+            }
+        }
+    }
+    vec![ring.to_vec()]
+}
+
+/// A region's rings as products carry them: split at self-touching points,
+/// with every zero-area ring dropped. An empty result is an EMPTY region.
+pub(crate) fn clean_rings(ps: &PolygonSet) -> PolygonSet {
+    ps.iter()
+        .flat_map(|r| split_self_touching(r))
+        .filter(|r| !ring_is_degenerate(r))
+        .collect()
+}
+
+fn point_in_ring(ring: &[(f64, f64)], p: (f64, f64)) -> bool {
+    let n = ring.len();
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (xi, yi) = ring[i];
+        let (xj, yj) = ring[j];
+        if (yi > p.1) != (yj > p.1) && p.0 < (xj - xi) * (p.1 - yi) / (yj - yi) + xi {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+pub(crate) fn point_segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 { (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    let (cx, cy) = (a.0 + t * dx, a.1 + t * dy);
+    ((p.0 - cx).powi(2) + (p.1 - cy).powi(2)).sqrt()
+}
+
+fn distance_to_ring(p: (f64, f64), ring: &[(f64, f64)]) -> f64 {
+    let n = ring.len();
+    (0..n)
+        .map(|i| point_segment_distance(p, ring[i], ring[(i + 1) % n]))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Whether ring `inner` lies inside ring `outer`, judged at the first vertex
+/// of `inner` that is off `outer`'s boundary (rings of a clean region never
+/// cross, so one such vertex decides).
+fn ring_inside(inner: &[(f64, f64)], outer: &[(f64, f64)]) -> bool {
+    for &p in inner {
+        if distance_to_ring(p, outer) > 1e-7 {
+            return point_in_ring(outer, p);
+        }
+    }
+    // Every vertex on the other's boundary: try the edge midpoints.
+    let n = inner.len();
+    for i in 0..n {
+        let (a, b) = (inner[i], inner[(i + 1) % n]);
+        let m = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+        if distance_to_ring(m, outer) > 1e-7 {
+            return point_in_ring(outer, m);
+        }
+    }
+    false
+}
+
+/// S3 §3: the CONNECTED PIECES of a clean even-odd region. A ring nested in
+/// an even number of others is an outer boundary and starts a piece; a ring
+/// nested in an odd number is a hole and joins the smallest outer ring that
+/// holds it. Pieces come in the order of their outer rings (S3 O-3, chosen).
+pub(crate) fn group_pieces(rings: &PolygonSet) -> Vec<PolygonSet> {
+    let n = rings.len();
+    let containers: Vec<Vec<usize>> = (0..n)
+        .map(|i| (0..n).filter(|&j| j != i && ring_inside(&rings[i], &rings[j])).collect())
+        .collect();
+    let depth: Vec<usize> = containers.iter().map(|c| c.len()).collect();
+    let mut piece_of: Vec<Option<usize>> = vec![None; n];
+    let mut pieces: Vec<PolygonSet> = Vec::new();
+    for i in 0..n {
+        if depth[i] % 2 == 0 {
+            piece_of[i] = Some(pieces.len());
+            pieces.push(vec![rings[i].clone()]);
+        }
+    }
+    for i in 0..n {
+        if depth[i] % 2 == 1 {
+            let parent = containers[i]
+                .iter()
+                .copied()
+                .filter(|&j| depth[j] + 1 == depth[i])
+                .min_by(|&a, &b| {
+                    ring_signed_area(&rings[a]).abs()
+                        .partial_cmp(&ring_signed_area(&rings[b]).abs())
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+            match parent.and_then(|p| piece_of[p]) {
+                Some(k) => pieces[k].push(rings[i].clone()),
+                None => pieces.push(vec![rings[i].clone()]),
+            }
+        }
+    }
+    pieces
+}
+
+/// One closed subpath per ring: `M p0 L p1 … L pn-1 Z`.
+pub(crate) fn rings_to_path_commands(rings: &PolygonSet) -> Vec<super::element::PathCommand> {
+    use super::element::PathCommand;
+    let mut d = Vec::new();
+    for ring in rings {
+        let Some(&(x0, y0)) = ring.first() else { continue };
+        d.push(PathCommand::MoveTo { x: x0, y: y0 });
+        for &(x, y) in &ring[1..] {
+            d.push(PathCommand::LineTo { x, y });
+        }
+        d.push(PathCommand::ClosePath);
+    }
+    d
+}
+
+/// S1 §3's kind rule for a FRESH product: one ring is a Polygon; two or more
+/// rings are one Path with fill rule even-odd.
+pub(crate) fn rings_to_element(
+    rings: PolygonSet,
+    fill: Option<Fill>,
+    stroke: Option<Stroke>,
+    fill_gradient: Option<Box<super::element::Gradient>>,
+    stroke_gradient: Option<Box<super::element::Gradient>>,
+    common: CommonProps,
+) -> Element {
+    use super::element::{FillRule, PathElem, PolygonElem};
+    if rings.len() == 1 {
+        let points = rings.into_iter().next().expect("one ring");
+        Element::Polygon(PolygonElem { points, fill, stroke, common, fill_gradient, stroke_gradient })
+    } else {
+        Element::Path(PathElem {
+            d: rings_to_path_commands(&rings),
+            fill,
+            stroke,
+            common,
+            fill_gradient,
+            stroke_gradient,
+            fill_rule: FillRule::EvenOdd,
+            ..PathElem::default()
+        })
+    }
 }
 
 /// Tight bounding box of a polygon set. Returns `(0, 0, 0, 0)` for

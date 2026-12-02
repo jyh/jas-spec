@@ -314,7 +314,6 @@ mod tests {
 
     /// The boolean rows of `the_shared_painted_hit_corpus` (O96 BOOLEAN).
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn the_shared_painted_hit_corpus_boolean_subset() {
         painted_hit_corpus(O96Half::BooleanSubset);
     }

@@ -466,7 +466,6 @@ pub(crate) mod tests {
 
     /// The boolean items of `svg_roundtrip_all_fixtures` (O96 BOOLEAN).
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn svg_roundtrip_all_fixtures_boolean_subset() {
         svg_roundtrip_fixtures(O96Half::BooleanSubset);
     }
@@ -709,7 +708,6 @@ pub(crate) mod tests {
     /// The boolean verbs of `op_vocabulary_every_declared_verb_reaches_an_arm`
     /// (O96 BOOLEAN).
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn op_vocabulary_every_declared_verb_reaches_an_arm_boolean_subset() {
         op_vocabulary_verbs_reach_an_arm(O96Half::BooleanSubset);
     }
@@ -901,7 +899,6 @@ pub(crate) mod tests {
 
     /// The boolean vectors of `algorithm_hit_test_vectors` (O96 BOOLEAN).
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn algorithm_hit_test_vectors_boolean_subset() {
         hit_test_vectors(O96Half::BooleanSubset);
     }
@@ -983,7 +980,6 @@ pub(crate) mod tests {
     /// The boolean vectors of `hit_test_identity_transform_changes_no_answer`
     /// (O96 BOOLEAN).
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn hit_test_identity_transform_changes_no_answer_boolean_subset() {
         hit_test_identity_transform(O96Half::BooleanSubset);
     }
@@ -1779,7 +1775,6 @@ pub(crate) mod tests {
     /// whole derivation equal to the committed file byte for byte, which is
     /// this arm.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn op_arguments_file_matches_the_corpus_boolean_subset() {
         let derived = derive_op_arguments_over(None).json;
         let committed = read_fixture("operations/op_arguments.json");
@@ -3656,7 +3651,6 @@ pub(crate) mod tests {
     /// The boolean cases of `action_corpus` (O96 BOOLEAN).
     #[cfg(feature = "web")]
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn action_corpus_boolean_subset() {
         action_corpus_run(O96Half::BooleanSubset);
     }
@@ -4583,7 +4577,6 @@ pub(crate) mod tests {
     /// The boolean vectors of `preservation_invariants` (O96 BOOLEAN).
     #[cfg(feature = "web")]
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn preservation_invariants_boolean_subset() {
         preservation_invariants_run(O96Half::BooleanSubset);
     }
@@ -9477,7 +9470,6 @@ pub(crate) mod tests {
     /// BOOLEAN), with the KNOWN rows that are theirs.
     #[cfg(feature = "web")]
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn an_operation_on_a_group_equals_the_same_operation_on_its_member_boolean_subset() {
         container_seeded_equivalence(O96Half::BooleanSubset);
     }
