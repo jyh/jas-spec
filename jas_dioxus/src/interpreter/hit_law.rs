@@ -344,7 +344,29 @@ mod tests {
         assert!(failures.is_empty(), "{} of {} rows:\n{}", failures.len(), cases.len(), failures.join("\n"));
     }
 
+    /// A compound's own fill, which the corpus cannot carry (test_json omits
+    /// a compound's paint in every port). Mirrors the reference's
+    /// `test_a_compound_shape_hits_its_evaluated_area`.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_compound_shape_hits_its_evaluated_area() {}
+    fn a_compound_shape_hits_its_evaluated_area() {
+        use super::painted_hit;
+        use crate::geometry::element::{Color, CommonProps, Element, Fill, RectElem, Visibility};
+        use crate::geometry::live::{CompoundOperation, CompoundShape, LiveVariant};
+        let rect = |x: f64, w: f64| {
+            std::rc::Rc::new(Element::Rect(RectElem {
+                x, y: x, width: w, height: w, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::BLACK)), stroke: None,
+                common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+            }))
+        };
+        let cs = Element::Live(LiveVariant::CompoundShape(CompoundShape {
+            operation: CompoundOperation::SubtractFront,
+            operands: vec![rect(0.0, 40.0), rect(10.0, 20.0)],
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: None,
+            common: CommonProps::default(),
+        }));
+        assert!(painted_hit(&cs, 5.0, 5.0, Visibility::Preview));
+        assert!(!painted_hit(&cs, 20.0, 20.0, Visibility::Preview), "the hole");
+    }
 }

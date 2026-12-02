@@ -5845,13 +5845,30 @@ pub(crate) mod tests {
         run_operation_fixture("operations/symbols_ops.json");
     }
 
+    /// Boolean grouping (OP_LOG.md §10 item 3): boolean_union + post-op simplify
+    /// are one transaction with two child ops; the gate pins that the journal
+    /// replays to the snapshot-path document.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn operation_boolean_ops() {}
+    fn operation_boolean_ops() {
+        run_operation_fixture("operations/boolean_ops.json");
+    }
 
+    /// `state.boolean_remove_redundant_points` defaults to FALSE
+    /// (`workspace/state.yaml`), so the collinear-collapse pass does NOT
+    /// run on a default boolean. The setup is two rects overlapping in x
+    /// with the same y-extent, so the union's top and bottom edges each
+    /// carry two vertices the sweep inserted at the operands' vertical
+    /// edges — vertices the collapse pass would delete. The golden pins
+    /// them present, which is what makes this fixture DISCRIMINATE the
+    /// default instead of being blind to it (Swift defaulted the flag to
+    /// true, so the pass ran in exactly one port). The same golden pins
+    /// BOOLEAN.md's paint rule for UNION: the result carries the
+    /// frontmost operand's fill and opacity (blue, 0.5), not the
+    /// backmost's (red, 0.8) and not a reset 1.0.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn operation_boolean_collapse_default() {}
+    fn operation_boolean_collapse_default() {
+        run_operation_fixture("operations/boolean_collapse_default.json");
+    }
 
     /// PASTE AND LAYER STRUCTURE (LAYER_STRUCTURE.md R2/R3, ratified
     /// 2026-07-28). The family that did not exist: §5 records that `op_apply`

@@ -5175,24 +5175,83 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn make_compound_shape_wraps_selection_in_one_live_element() {}
+    fn make_compound_shape_wraps_selection_in_one_live_element() {
+        let mut model = setup_model();
+        // Select rect (0,0) and line (0,2) — siblings at layer 0.
+        Controller::set_selection(&mut model, vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 2]),
+        ]);
+        Controller::make_compound_shape(&mut model);
+        let children = model.document().layers[0].children().unwrap();
+        // Originally 3 siblings; now rect+line merged into 1 compound
+        // plus the group, so 2 total.
+        assert_eq!(children.len(), 2);
+        // One of them must be the new Live element.
+        let live_count = children.iter().filter(|c| matches!(***c, Element::Live(_))).count();
+        assert_eq!(live_count, 1);
+        // The compound is selected.
+        assert_eq!(model.document().selection.len(), 1);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn make_compound_shape_with_op_subtract_front() {}
+    fn make_compound_shape_with_op_subtract_front() {
+        use crate::geometry::live::{CompoundOperation, LiveVariant};
+        let mut model = two_overlapping_rects();
+        Controller::make_compound_shape_with_op(
+            &mut model, CompoundOperation::SubtractFront,
+        );
+        let child = &model.document().layers[0].children().unwrap()[0];
+        let operation = match &**child {
+            Element::Live(LiveVariant::CompoundShape(cs)) => cs.operation,
+            _ => panic!("expected Live(CompoundShape)"),
+        };
+        assert_eq!(operation, CompoundOperation::SubtractFront);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn make_compound_shape_with_op_intersection() {}
+    fn make_compound_shape_with_op_intersection() {
+        use crate::geometry::live::{CompoundOperation, LiveVariant};
+        let mut model = two_overlapping_rects();
+        Controller::make_compound_shape_with_op(
+            &mut model, CompoundOperation::Intersection,
+        );
+        let child = &model.document().layers[0].children().unwrap()[0];
+        let operation = match &**child {
+            Element::Live(LiveVariant::CompoundShape(cs)) => cs.operation,
+            _ => panic!("expected Live(CompoundShape)"),
+        };
+        assert_eq!(operation, CompoundOperation::Intersection);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn make_compound_shape_with_op_exclude() {}
+    fn make_compound_shape_with_op_exclude() {
+        use crate::geometry::live::{CompoundOperation, LiveVariant};
+        let mut model = two_overlapping_rects();
+        Controller::make_compound_shape_with_op(
+            &mut model, CompoundOperation::Exclude,
+        );
+        let child = &model.document().layers[0].children().unwrap()[0];
+        let operation = match &**child {
+            Element::Live(LiveVariant::CompoundShape(cs)) => cs.operation,
+            _ => panic!("expected Live(CompoundShape)"),
+        };
+        assert_eq!(operation, CompoundOperation::Exclude);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn make_compound_shape_menu_still_uses_union() {}
+    fn make_compound_shape_menu_still_uses_union() {
+        use crate::geometry::live::{CompoundOperation, LiveVariant};
+        let mut model = two_overlapping_rects();
+        // The menu-action wrapper delegates to Union.
+        Controller::make_compound_shape(&mut model);
+        let child = &model.document().layers[0].children().unwrap()[0];
+        let operation = match &**child {
+            Element::Live(LiveVariant::CompoundShape(cs)) => cs.operation,
+            _ => panic!("expected Live(CompoundShape)"),
+        };
+        assert_eq!(operation, CompoundOperation::Union);
+    }
 
     /// A model holding ONE Transformed wrapper (OFF, 200 % x 300 %) of a
     /// filled 1 pt rect at (2, 2, 10 x 10), so it covers 4..24 x 6..36.
@@ -5349,16 +5408,63 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn release_compound_shape_restores_operands() {}
+    fn release_compound_shape_restores_operands() {
+        let mut model = setup_model();
+        Controller::set_selection(&mut model, vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 2]),
+        ]);
+        Controller::make_compound_shape(&mut model);
+        // Now release the compound (still selected).
+        Controller::release_compound_shape(&mut model);
+        let children = model.document().layers[0].children().unwrap();
+        // Back to a rect + group + line (three siblings).
+        let live_count = children.iter().filter(|c| matches!(***c, Element::Live(_))).count();
+        assert_eq!(live_count, 0);
+        assert_eq!(children.len(), 3);
+        // Released operands are the new selection.
+        assert_eq!(model.document().selection.len(), 2);
+    }
+
+    /// Two overlapping axis-aligned rects on a single layer:
+    /// r1 = [0..10]×[0..10], r2 = [5..15]×[0..10].
+    fn two_overlapping_rects() -> Model {
+        let r1 = make_rect(0.0, 0.0, 10.0, 10.0);
+        let r2 = make_rect(5.0, 0.0, 10.0, 10.0);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(r1), Rc::new(r2)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
+        doc.selection = vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 1]),
+        ];
+        Model::new(doc, None)
+    }
+
+    fn top_children_count(model: &Model) -> usize {
+        model.document().layers[0].children().map_or(0, |c| c.len())
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_union_produces_one_polygon() {}
+    fn destructive_union_produces_one_polygon() {
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "union", &BooleanOptions::default());
+        assert_eq!(top_children_count(&model), 1);
+        let child = &model.document().layers[0].children().unwrap()[0];
+        assert!(matches!(&**child, Element::Polygon(_)));
+        assert_eq!(model.document().selection.len(), 1);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_intersection_produces_one_polygon() {}
+    fn destructive_intersection_produces_one_polygon() {
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "intersection", &BooleanOptions::default());
+        assert_eq!(top_children_count(&model), 1);
+    }
 
     #[test]
     fn simplify_selection_replaces_polygon_with_curved_path() {
@@ -5464,52 +5570,258 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_then_simplify_emits_path_with_curveto() {}
+    fn boolean_then_simplify_emits_path_with_curveto() {
+        use crate::geometry::element::PathCommand;
+        // Two overlapping circles → UNION → many-vertex polygon →
+        // simplify_selection recovers Bezier curves.
+        use crate::geometry::element::EllipseElem;
+        let r1 = Element::Ellipse(EllipseElem {
+            cx: 0.0, cy: 0.0, rx: 50.0, ry: 50.0,
+            fill: Some(crate::geometry::element::Fill::new(crate::geometry::element::Color::BLACK)),
+            stroke: None,
+            common: crate::geometry::element::CommonProps::default(),
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let r2 = Element::Ellipse(EllipseElem {
+            cx: 60.0, cy: 0.0, rx: 50.0, ry: 50.0,
+            fill: Some(crate::geometry::element::Fill::new(crate::geometry::element::Color::BLACK)),
+            stroke: None,
+            common: crate::geometry::element::CommonProps::default(),
+            fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let layer = Element::Layer(crate::geometry::element::LayerElem {
+            children: vec![Rc::new(r1), Rc::new(r2)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: crate::geometry::element::CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
+        doc.selection = vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 1]),
+        ];
+        let mut model = Model::new(doc, None);
+        Controller::apply_destructive_boolean(&mut model, "union", &BooleanOptions::default());
+        Controller::simplify_selection(&mut model, 0.5);
+        assert_eq!(top_children_count(&model), 1);
+        let child = &model.document().layers[0].children().unwrap()[0];
+        match &**child {
+            Element::Path(p) => {
+                let curve_count = p.d.iter().filter(|c| matches!(c, PathCommand::CurveTo { .. })).count();
+                assert!(curve_count > 0, "boolean+simplify should emit at least one CurveTo, got {curve_count}");
+            }
+            other => panic!("expected Path, got {other:?}"),
+        }
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_exclude_produces_single_evenodd_path() {}
+    fn destructive_exclude_produces_single_evenodd_path() {
+        use crate::geometry::element::FillRule;
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "exclude", &BooleanOptions::default());
+        // Symmetric difference is encoded as one Path with multiple
+        // subpaths under the even-odd fill rule, per PolygonSet's
+        // documented contract. Splitting into separate filled polygons
+        // would double-fill the overlap region for hole topologies
+        // (BO-013 manual test bug).
+        assert_eq!(top_children_count(&model), 1);
+        assert_eq!(model.document().selection.len(), 1);
+        let child = &model.document().layers[0].children().unwrap()[0];
+        match &**child {
+            Element::Path(p) => {
+                assert_eq!(p.fill_rule, FillRule::EvenOdd, "exclude path should be evenodd");
+                let move_count = p.d.iter().filter(|c| matches!(c, crate::geometry::element::PathCommand::MoveTo { .. })).count();
+                assert!(move_count >= 2, "expected at least 2 subpaths, got {move_count}");
+            }
+            other => panic!("expected Path, got {other:?}"),
+        }
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_subtract_front_consumes_front() {}
+    fn destructive_subtract_front_consumes_front() {
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "subtract_front", &BooleanOptions::default());
+        // r2 (front, last) consumed; r1 minus r2 remains = 1 polygon.
+        assert_eq!(top_children_count(&model), 1);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_subtract_back_consumes_back() {}
+    fn destructive_subtract_back_consumes_back() {
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "subtract_back", &BooleanOptions::default());
+        // r1 (back, first) consumed; r2 minus r1 remains = 1 polygon.
+        assert_eq!(top_children_count(&model), 1);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_crop_uses_frontmost_as_mask() {}
+    fn destructive_crop_uses_frontmost_as_mask() {
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "crop", &BooleanOptions::default());
+        // r2 (front) is the mask, consumed; r1 clipped to its
+        // interior = 1 polygon covering the overlap.
+        assert_eq!(top_children_count(&model), 1);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_divide_produces_three_fragments() {}
+    fn destructive_divide_produces_three_fragments() {
+        // Two overlapping rects → 3 fragments (left-only, overlap,
+        // right-only). All three get polygon-typed elements.
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "divide", &BooleanOptions::default());
+        assert_eq!(top_children_count(&model), 3);
+        for child in model.document().layers[0].children().unwrap() {
+            assert!(matches!(&**child, Element::Polygon(_)));
+        }
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_trim_keeps_operands_with_own_paint() {}
+    fn destructive_trim_keeps_operands_with_own_paint() {
+        // Two overlapping rects: front untouched; back has overlap
+        // removed. Expect 2 polygons.
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "trim", &BooleanOptions::default());
+        assert_eq!(top_children_count(&model), 2);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_merge_unions_matching_fills() {}
+    fn destructive_merge_unions_matching_fills() {
+        // Both rects default to Color::BLACK fill (see make_rect
+        // helper). MERGE performs TRIM, then unions the two touching
+        // same-fill survivors. Expected: 1 polygon covering both.
+        let mut model = two_overlapping_rects();
+        Controller::apply_destructive_boolean(&mut model, "merge", &BooleanOptions::default());
+        // TRIM would leave 2; MERGE collapses to 1.
+        assert_eq!(top_children_count(&model), 1);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_merge_does_not_union_different_fills() {}
+    fn destructive_merge_does_not_union_different_fills() {
+        use crate::geometry::element::Color;
+        let red = Fill::new(Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 1.0 });
+        let blue = Fill::new(Color::Rgb { r: 0.0, g: 0.0, b: 1.0, a: 1.0 });
+        let r1 = Element::Rect(RectElem {
+            x: 0.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: Some(red), stroke: None, common: CommonProps::default(),
+                    fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let r2 = Element::Rect(RectElem {
+            x: 5.0, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: Some(blue), stroke: None, common: CommonProps::default(),
+                    fill_gradient: None,
+            stroke_gradient: None,
+        });
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(r1), Rc::new(r2)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
+        doc.selection = vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 1]),
+        ];
+        let mut model = Model::new(doc, None);
+        Controller::apply_destructive_boolean(&mut model, "merge", &BooleanOptions::default());
+        // Different fills → no merge; TRIM output of 2 survives.
+        assert_eq!(top_children_count(&model), 2);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_divide_remove_unpainted_filters_no_paint_fragments() {}
+    fn destructive_divide_remove_unpainted_filters_no_paint_fragments() {
+        // Two rects, neither has fill or stroke → every DIVIDE
+        // fragment is "unpainted" (fill None, stroke None). With the
+        // flag off, fragments are kept (3). With the flag on, they
+        // are discarded (0).
+        let unpainted_rect = |x: f64| Rc::new(Element::Rect(RectElem {
+            x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None, common: CommonProps::default(),
+                    fill_gradient: None,
+            stroke_gradient: None,
+        }));
+        let layer = Element::Layer(LayerElem {
+            children: vec![unpainted_rect(0.0), unpainted_rect(5.0)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
+        doc.selection = vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 1]),
+        ];
+        let mut model = Model::new(doc, None);
+
+        let mut off = BooleanOptions::default();
+        off.divide_remove_unpainted = false;
+        Controller::apply_destructive_boolean(&mut model, "divide", &off);
+        assert_eq!(top_children_count(&model), 3);
+
+        // Redo the selection (prior divide consumed them).
+        let mut model = {
+            let layer = Element::Layer(LayerElem {
+                children: vec![unpainted_rect(0.0), unpainted_rect(5.0)],
+                isolated_blending: false,
+                knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+            });
+            let mut doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
+            doc.selection = vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1]),
+            ];
+            Model::new(doc, None)
+        };
+        let mut on = BooleanOptions::default();
+        on.divide_remove_unpainted = true;
+        Controller::apply_destructive_boolean(&mut model, "divide", &on);
+        assert_eq!(top_children_count(&model), 0);
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_remove_redundant_points_collapses_collinear() {}
+    fn destructive_remove_redundant_points_collapses_collinear() {
+        // Two rects overlapping in x with the same y-extent. Their UNION
+        // is one rectangle, but the sweep inserts a vertex on the top and
+        // bottom edges wherever an operand's vertical edge meets them, so
+        // the ring carries four collinear points. With the flag on they
+        // are collapsed; the flag defaults to OFF (workspace/state.yaml).
+        let mut model = two_overlapping_rects();
+        let off = BooleanOptions::default();
+        Controller::apply_destructive_boolean(&mut model, "union", &off);
+        let pts_off = match &*model.document().layers[0].children().unwrap()[0] {
+            Element::Polygon(p) => p.points.len(),
+            _ => panic!("expected polygon"),
+        };
+
+        let mut model = two_overlapping_rects();
+        let mut on = BooleanOptions::default();
+        on.remove_redundant_points = true;
+        Controller::apply_destructive_boolean(&mut model, "union", &on);
+        let pts_on = match &*model.document().layers[0].children().unwrap()[0] {
+            Element::Polygon(p) => p.points.len(),
+            _ => panic!("expected polygon"),
+        };
+        // Exact counts, not an inequality. `pts_on <= pts_off` was the
+        // original assertion and it is satisfied by a collapse that does
+        // NOTHING — the same blindness the operations corpus had. The
+        // union of these two rects is one 15x10 rectangle whose ring
+        // carries the four vertices the sweep inserted where each
+        // operand's vertical edges cross the shared horizontal ones;
+        // collapse deletes exactly those.
+        assert_eq!(pts_off, 8, "the flag OFF keeps the four seam vertices");
+        assert_eq!(pts_on, 4, "the flag ON leaves the rectangle's corners");
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn destructive_unknown_op_is_noop() {}
+    fn destructive_unknown_op_is_noop() {
+        let mut model = two_overlapping_rects();
+        let before = top_children_count(&model);
+        Controller::apply_destructive_boolean(&mut model, "nonexistent", &BooleanOptions::default());
+        assert_eq!(top_children_count(&model), before);
+    }
 
     // BOOLEAN.md "Operand and paint rules" names FOUR properties as the
     // paint a boolean result carries: "fill, stroke, opacity, blend
@@ -5522,17 +5834,79 @@ mod tests {
     // test_fixtures/operations/boolean_collapse_default.json; blend mode
     // is not in the corpus JSON, hence the per-port pair.
 
-    #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn union_carries_frontmost_opacity_and_blend_mode() {}
+    /// Two overlapping rects with DIFFERENT opacity and blend mode, so
+    /// front (index 1, the topmost) is distinguishable from back.
+    fn two_overlapping_painted_rects() -> Model {
+        let paint = |x: f64, opacity: f64, mode: crate::geometry::element::BlendMode| {
+            let mut e = make_rect(x, 0.0, 10.0, 10.0);
+            let c = match &mut e {
+                Element::Rect(r) => &mut r.common,
+                _ => unreachable!("make_rect builds a Rect"),
+            };
+            c.opacity = opacity;
+            c.mode = mode;
+            e
+        };
+        use crate::geometry::element::BlendMode;
+        let back = paint(0.0, 0.25, BlendMode::Screen);
+        let front = paint(5.0, 0.5, BlendMode::Multiply);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(back), Rc::new(front)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selected_layer: 0,
+            selection: vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1]),
+            ],
+            ..Document::default()
+        };
+        Model::new(doc, None)
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn exclude_path_arm_carries_frontmost_opacity_and_blend_mode() {}
+    fn union_carries_frontmost_opacity_and_blend_mode() {
+        use crate::geometry::element::BlendMode;
+        let mut model = two_overlapping_painted_rects();
+        Controller::apply_destructive_boolean(&mut model, "union", &BooleanOptions::default());
+        let child = model.document().layers[0].children().unwrap()[0].clone();
+        let common = child.common();
+        assert_eq!(common.opacity, 0.5, "frontmost operand's opacity");
+        assert_eq!(common.mode, BlendMode::Multiply, "frontmost operand's blend mode");
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn subtract_front_survivor_keeps_its_own_opacity_and_blend_mode() {}
+    fn exclude_path_arm_carries_frontmost_opacity_and_blend_mode() {
+        // The multi-ring arm builds a Path — a SECOND construction site
+        // that has to carry the same four properties as the Polygon arm.
+        use crate::geometry::element::BlendMode;
+        let mut model = two_overlapping_painted_rects();
+        Controller::apply_destructive_boolean(&mut model, "exclude", &BooleanOptions::default());
+        let child = model.document().layers[0].children().unwrap()[0].clone();
+        assert!(matches!(&*child, Element::Path(_)), "exclude emits one multi-ring Path");
+        let common = child.common();
+        assert_eq!(common.opacity, 0.5);
+        assert_eq!(common.mode, BlendMode::Multiply);
+    }
+
+    #[test]
+    fn subtract_front_survivor_keeps_its_own_opacity_and_blend_mode() {
+        // "Each remaining element has the frontmost subtracted from it
+        // and keeps its own paint" — the survivor is the BACK rect, so
+        // the result carries 0.25 / Screen, not the cutter's.
+        use crate::geometry::element::BlendMode;
+        let mut model = two_overlapping_painted_rects();
+        Controller::apply_destructive_boolean(
+            &mut model, "subtract_front", &BooleanOptions::default());
+        let child = model.document().layers[0].children().unwrap()[0].clone();
+        let common = child.common();
+        assert_eq!(common.opacity, 0.25);
+        assert_eq!(common.mode, BlendMode::Screen);
+    }
 
     // -------------------------------------------------------------------
     // CONTAINER OPERANDS — a boolean over a group answers like its members
@@ -5553,6 +5927,7 @@ mod tests {
 
     const RED: Color = Color::rgb(1.0, 0.0, 0.0);
     const GREEN: Color = Color::rgb(0.0, 1.0, 0.0);
+    const BLUE: Color = Color::rgb(0.0, 0.0, 1.0);
 
     fn painted_rect(x: f64, fill: Color, stroke: Color, weight: f64) -> Element {
         let mut e = make_rect(x, 0.0, 10.0, 10.0);
@@ -5572,17 +5947,126 @@ mod tests {
         g
     }
 
-    #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_boolean_over_a_grouped_operand_paints_like_the_bare_leaf() {}
+    /// Two overlapping rects with DISTINGUISHABLE paint, each optionally
+    /// wrapped in a single-child GROUP that carries a name of its own — the
+    /// container-seeded transformation, as a unit fixture.
+    fn two_painted_rects_maybe_wrapped(wrap: bool) -> Model {
+        let back = painted_rect(0.0, RED, GREEN, 3.0);
+        let front = painted_rect(5.0, BLUE, Color::BLACK, 7.0);
+        // ONE shared wrapper name, as the container-seeded relation's marker
+        // is: `merged_common`'s ASSERTING-SOURCES vote is unanimous across the
+        // two wrappers, so the container's name rides onto the product and the
+        // measured `"name":"__seed_wrapper__"` half of the diff reproduces.
+        // Two DIFFERENT names would disagree, default to `None`, and hide the
+        // defect behind an accident.
+        let kids: Vec<Element> = if wrap {
+            vec![named_group("wrapper", vec![back]),
+                 named_group("wrapper", vec![front])]
+        } else {
+            vec![back, front]
+        };
+        let layer = Element::Layer(LayerElem {
+            children: kids.into_iter().map(Rc::new).collect(),
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selected_layer: 0,
+            selection: vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1]),
+            ],
+            ..Document::default()
+        };
+        Model::new(doc, None)
+    }
+
+    /// Every output's (fill, stroke, name) after running `op` — the three
+    /// fields the measured diff moved on.
+    fn boolean_paint_signature(
+        op: &str, wrap: bool,
+    ) -> Vec<(Option<Fill>, Option<Stroke>, Option<String>)> {
+        let mut model = two_painted_rects_maybe_wrapped(wrap);
+        Controller::apply_destructive_boolean(&mut model, op, &BooleanOptions::default());
+        model.document().layers[0]
+            .children()
+            .unwrap()
+            .iter()
+            .map(|c| (c.fill().copied(), c.stroke().copied(), c.common().name.clone()))
+            .collect()
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_container_operand_speaks_with_its_first_paintable_leaf() {}
+    fn a_boolean_over_a_grouped_operand_paints_like_the_bare_leaf() {
+        // Every destructive arm, because the six container-reading paint
+        // sites are spread across all of them and "fixed in a screenshot"
+        // is what a one-arm repair looks like.
+        for op in ["union", "intersection", "exclude", "subtract_front",
+                   "subtract_back", "crop", "divide", "trim", "merge"] {
+            assert_eq!(
+                boolean_paint_signature(op, true),
+                boolean_paint_signature(op, false),
+                "`{op}` over a GROUP-wrapped operand must produce the same \
+                 paint and the same name as over the bare leaf: the group \
+                 contributes its members' rings to the geometry, so it must \
+                 contribute their paint too, and its own name must not ride \
+                 onto their result",
+            );
+        }
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn make_compound_shape_over_a_grouped_operand_takes_its_members_paint() {}
+    fn a_container_operand_speaks_with_its_first_paintable_leaf() {
+        // Nested, and multi-member: the voice is the FIRST paintable leaf at
+        // any depth — the same leaf `selection_fill_summary` reports for that
+        // container, so the panel's answer and the boolean's product agree.
+        let deep = named_group("outer", vec![
+            named_group("inner", vec![painted_rect(5.0, BLUE, Color::BLACK, 7.0)]),
+            painted_rect(6.0, RED, GREEN, 3.0),
+        ]);
+        let back = painted_rect(0.0, RED, GREEN, 3.0);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(back), Rc::new(deep)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selected_layer: 0,
+            selection: vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1]),
+            ],
+            ..Document::default()
+        };
+        let mut model = Model::new(doc, None);
+        Controller::apply_destructive_boolean(&mut model, "union", &BooleanOptions::default());
+        let child = model.document().layers[0].children().unwrap()[0].clone();
+        assert_eq!(child.fill().map(|f| f.color), Some(BLUE),
+                   "the frontmost operand is a nested container; its first \
+                    paintable leaf is the BLUE rect two levels down");
+        assert_eq!(child.stroke().map(|s| s.width), Some(7.0),
+                   "stroke resolves through the container exactly as fill does \
+                    — they are the same defect written twice, one line apart");
+    }
+
+    #[test]
+    fn make_compound_shape_over_a_grouped_operand_takes_its_members_paint() {
+        // The non-destructive twin: the wrapper is a fresh container, but the
+        // PAINT it takes is still "the frontmost operand's", and site 1712 /
+        // 1713 read it container-blind too.
+        let mut model = two_painted_rects_maybe_wrapped(true);
+        Controller::make_compound_shape(&mut model);
+        let child = model.document().layers[0].children().unwrap()[0].clone();
+        assert_eq!(child.fill().map(|f| f.color), Some(BLUE),
+                   "a compound shape built from a GROUP operand must wear that \
+                    group's members' fill, not nothing");
+        assert_eq!(child.stroke().map(|s| s.width), Some(7.0),
+                   "and its stroke");
+    }
 
     #[test]
     fn the_paint_accessors_themselves_stay_leaf_only() {
@@ -5650,41 +6134,235 @@ mod tests {
     // BLEND MODE IS NOT RULED — see `..._blend_mode_is_open_and_unchanged`.
     // -------------------------------------------------------------------
 
-    #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_boolean_over_a_grouped_operand_composes_the_two_opacities() {}
+    /// A rect carrying an OPACITY of its own, painted like the fixtures above
+    /// so a wrong operand is visible as well as a wrong number.
+    fn rect_at_opacity(x: f64, opacity: f64) -> Element {
+        let mut e = painted_rect(x, BLUE, Color::BLACK, 7.0);
+        e.common_mut().opacity = opacity;
+        e
+    }
+
+    /// A group carrying an opacity of its own.
+    fn group_at_opacity(opacity: f64, children: Vec<Element>) -> Element {
+        let mut g = make_group(children);
+        g.common_mut().opacity = opacity;
+        g
+    }
+
+    /// Two overlapping operands — an OPAQUE back leaf and whatever `front` is
+    /// — both selected. The back rect is fully opaque on purpose: every number
+    /// the assertions read then comes from the front operand alone.
+    fn boolean_over_front(front: Element) -> Model {
+        let back = rect_at_opacity(0.0, 1.0);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(back), Rc::new(front)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selected_layer: 0,
+            selection: vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1]),
+            ],
+            ..Document::default()
+        };
+        Model::new(doc, None)
+    }
+
+    /// The opacity of the first output of `op` over [opaque leaf, `front`].
+    fn front_operand_result_opacity(op: &str, front: Element) -> f64 {
+        let mut model = boolean_over_front(front);
+        Controller::apply_destructive_boolean(&mut model, op, &BooleanOptions::default());
+        let kids = model.document().layers[0].children().unwrap().to_vec();
+        assert_eq!(kids.len(), 1, "`{op}` must emit exactly one output here — \
+                                   a fixture that stopped producing one would \
+                                   make every assertion below vacuous");
+        kids[0].common().opacity
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_surviving_container_operand_composes_its_opacities_too() {}
+    fn a_boolean_over_a_grouped_operand_composes_the_two_opacities() {
+        // The consumed-operand arm (`merged_common`), across every N -> 1 op.
+        const CONTAINER: f64 = 0.5;
+        const LEAF: f64 = 0.8;
+        for op in ["union", "intersection", "exclude"] {
+            assert_eq!(
+                front_operand_result_opacity(
+                    op, group_at_opacity(CONTAINER, vec![rect_at_opacity(5.0, LEAF)])),
+                CONTAINER * LEAF,
+                "`{op}` over a group at {CONTAINER} holding a leaf at {LEAF} \
+                 must produce the COMPOSED opacity {}: the operand was drawn \
+                 at that density and a destructive op must look like what it \
+                 consumed. Taking the container's own value alone ({CONTAINER}) \
+                 makes the artwork jump the instant the artist clicks",
+                CONTAINER * LEAF,
+            );
+        }
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn make_compound_shape_over_a_grouped_operand_composes_the_opacities() {}
+    fn a_surviving_container_operand_composes_its_opacities_too() {
+        // The OTHER site: SUBTRACT_BACK / TRIM / DIVIDE / CROP keep "its own
+        // paint" per operand and read it through `source_common`, not
+        // `merged_common`. SUBTRACT_BACK is the arm where a FRONT container
+        // survives (the backmost is the cutter), so one op exercises the site.
+        const CONTAINER: f64 = 0.5;
+        const LEAF: f64 = 0.8;
+        assert_eq!(
+            front_operand_result_opacity(
+                "subtract_back",
+                group_at_opacity(CONTAINER, vec![rect_at_opacity(5.0, LEAF)])),
+            CONTAINER * LEAF,
+            "a SURVIVING container keeps its own paint, and a container's own \
+             opacity IS the composed one — the survivor arms must not disagree \
+             with the consumed arms about what a group is wearing",
+        );
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_container_at_full_opacity_yields_the_leafs_own() {}
+    fn make_compound_shape_over_a_grouped_operand_composes_the_opacities() {
+        // The non-destructive twin. BOOLEAN.md applies the same paint rule at
+        // creation time, and this is the third and last site that reads an
+        // operand's opacity.
+        const CONTAINER: f64 = 0.5;
+        const LEAF: f64 = 0.8;
+        let mut model = boolean_over_front(
+            group_at_opacity(CONTAINER, vec![rect_at_opacity(5.0, LEAF)]));
+        Controller::make_compound_shape(&mut model);
+        let child = model.document().layers[0].children().unwrap()[0].clone();
+        assert_eq!(
+            child.common().opacity, CONTAINER * LEAF,
+            "a compound shape built from a GROUP operand must wear that \
+             group's composed opacity, exactly as the destructive arms do",
+        );
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_leaf_at_full_opacity_yields_the_containers_own() {}
+    fn a_container_at_full_opacity_yields_the_leafs_own() {
+        // DEGENERATE 1, and the one that keeps the container-seeded relation
+        // true: the seed wrapper is a DEFAULT group, so composing with it must
+        // be the identity. If this reds, every wrapped corpus case moves.
+        assert_eq!(
+            front_operand_result_opacity(
+                "union", group_at_opacity(1.0, vec![rect_at_opacity(5.0, 0.8)])),
+            0.8,
+            "a container at full opacity contributes nothing to the product; \
+             wrapping a leaf in a plain group must not change what it looks like",
+        );
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_nested_container_composes_the_whole_chain() {}
+    fn a_leaf_at_full_opacity_yields_the_containers_own() {
+        // DEGENERATE 2, the mirror — and the case CONTAINERPAINT's shipped
+        // behaviour already got right, which is why it looked settled.
+        assert_eq!(
+            front_operand_result_opacity(
+                "union", group_at_opacity(0.5, vec![rect_at_opacity(5.0, 1.0)])),
+            0.5,
+            "an opaque member contributes nothing either; the container's own \
+             value stands",
+        );
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn an_empty_container_operand_composes_with_nothing() {}
+    fn a_nested_container_composes_the_whole_chain() {
+        // The product runs EVERY level, not one. A one-level implementation
+        // answers 0.5 × 0.8 = 0.4 here and looks plausible — an intermediate
+        // group's opacity is as real as the outermost one's, and dropping it
+        // is the same defect one level down.
+        const OUTER: f64 = 0.5;
+        const INNER: f64 = 0.5;
+        const LEAF: f64 = 0.8;
+        let front = group_at_opacity(
+            OUTER, vec![group_at_opacity(INNER, vec![rect_at_opacity(5.0, LEAF)])]);
+        assert_eq!(
+            front_operand_result_opacity("union", front),
+            OUTER * INNER * LEAF,
+            "the composition must run the whole container chain down to the \
+             leaf the paint came from: {OUTER} × {INNER} × {LEAF} = {}",
+            OUTER * INNER * LEAF,
+        );
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_container_operands_blend_mode_is_open_and_unchanged() {}
+    fn an_empty_container_operand_composes_with_nothing() {
+        // The degenerate end, matching `..._resolves_to_no_paint` above: an
+        // empty container speaks for nobody and contributes no rings, so there
+        // is no second value to compose with and its own opacity stands. The
+        // walk must not panic hunting for a leaf that is not there.
+        let mut model = boolean_over_front(group_at_opacity(0.5, vec![]));
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        let kids = model.document().layers[0].children().unwrap().to_vec();
+        assert_eq!(kids.len(), 1, "the union of the back rect with nothing is \
+                                   still the back rect");
+        assert_eq!(
+            kids[0].common().opacity, 0.5,
+            "an empty container has no member to compose with; its own opacity \
+             is the whole answer",
+        );
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn expand_compound_shape_replaces_with_polygons() {}
+    fn a_container_operands_blend_mode_is_open_and_unchanged() {
+        // BLEND MODE IS NOT RULED. Opacities multiply; blend modes do not
+        // compose AT ALL, so the move that settles opacity is simply
+        // unavailable here. The product keeps the CONTAINER'S OWN mode —
+        // today's behaviour, pinned so that changing it is a RULING someone
+        // made, not a drift that arrived with an unrelated edit. Stubb's
+        // reading, not ruled: the container's mode wins when non-Normal, else
+        // the leaf's, because setting a mode on a GROUP is the more deliberate
+        // act. NAMED CONSEQUENCE of leaving it: a DEFAULT wrapper (mode
+        // Normal) around a leaf with a mode erases that leaf's mode from the
+        // product, so the container-seeded relation does not hold for blend
+        // mode. The corpus carries no blend modes, which is why nothing reds.
+        use crate::geometry::element::BlendMode;
+        let mut leaf = rect_at_opacity(5.0, 1.0);
+        leaf.common_mut().mode = BlendMode::Screen;
+        let mut front = group_at_opacity(1.0, vec![leaf]);
+        front.common_mut().mode = BlendMode::Multiply;
+        let mut model = boolean_over_front(front);
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        let child = model.document().layers[0].children().unwrap()[0].clone();
+        assert_eq!(
+            child.common().mode, BlendMode::Multiply,
+            "the container's own blend mode stands — OPEN, not settled",
+        );
+    }
+
+    #[test]
+    fn expand_compound_shape_replaces_with_polygons() {
+        // Build a fresh doc with two overlapping rects so the boolean
+        // evaluates to one merged polygon.
+        let rect_a = make_rect(0.0, 0.0, 10.0, 10.0);
+        let rect_b = make_rect(5.0, 0.0, 10.0, 10.0);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(rect_a), Rc::new(rect_b)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".to_string()), ..Default::default() },
+        });
+        let doc = Document { layers: vec![layer], selected_layer: 0, selection: vec![], ..Document::default() };
+        let mut model = Model::new(doc, None);
+
+        Controller::set_selection(&mut model, vec![
+            ElementSelection::all(vec![0, 0]),
+            ElementSelection::all(vec![0, 1]),
+        ]);
+        Controller::make_compound_shape(&mut model);
+        Controller::expand_compound_shape(&mut model);
+
+        let children = model.document().layers[0].children().unwrap();
+        // Union of overlapping rects = 1 ring = 1 Polygon element.
+        assert_eq!(children.len(), 1);
+        assert!(matches!(&*children[0], Element::Polygon(_)));
+        // The polygon is selected.
+        assert_eq!(model.document().selection.len(), 1);
+    }
 
     #[test]
     fn lock_selection() {
@@ -7603,9 +8281,82 @@ mod preservation_law_tests {
         }
     }
 
+    /// A rect whose `common` differs from the default in EVERY field the
+    /// preservation law legislates. `tag` distinguishes the sources so a
+    /// disagreement fixture really disagrees.
+    /// PROFILESURVIVOR: a Path survivor carrying a stroke PROFILE — one width
+    /// point and a brush slug. EDIT_SEMANTICS_FREEZE.md §3.5 (the "Boolean
+    /// flatten, single-ring arm" row) rules the demotion of such a survivor to
+    /// `Polygon` a VIOLATION of §3.1, not an amendment: per T1's
+    /// representation term the survivor arms emit the survivor's own kind, or
+    /// Path as the superset, never a lossy demotion.
+    fn profiled_path_survivor(x: f64, w: f64) -> Element {
+        use crate::geometry::element::{PathCommand, PathElem, StrokeWidthPoint};
+        Element::Path(PathElem {
+            d: vec![
+                PathCommand::MoveTo { x, y: 0.0 },
+                PathCommand::LineTo { x: x + w, y: 0.0 },
+                PathCommand::LineTo { x: x + w, y: 10.0 },
+                PathCommand::LineTo { x, y: 10.0 },
+                PathCommand::ClosePath,
+            ],
+            fill: Some(Fill::new(Color::BLACK)),
+            stroke: Some(Stroke::new(Color::BLACK, 2.0)),
+            width_points: vec![StrokeWidthPoint { t: 0.5, width_left: 3.5, width_right: 3.5 }],
+            common: CommonProps { id: Some("survivor".into()), ..Default::default() },
+            fill_gradient: None,
+            stroke_gradient: None,
+            stroke_brush: Some("b1".to_string()),
+            stroke_brush_overrides: None,
+            fill_rule: crate::geometry::element::FillRule::NonZero,
+        })
+    }
+
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn a_subtract_survivor_keeps_its_stroke_profile() {}
+    fn a_subtract_survivor_keeps_its_stroke_profile() {
+        let survivor = profiled_path_survivor(0.0, 10.0);
+        // A cutter overlapping the right half: the survivor survives 1 -> 1.
+        let cutter = rich_rect(5.0, 10.0, "id-cutter", None, 1.0);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(survivor), Rc::new(cutter)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".into()), ..Default::default() },
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selected_layer: 0,
+            selection: vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1]),
+            ],
+            ..Document::default()
+        };
+        let mut model = Model::new(doc, None);
+        Controller::apply_destructive_boolean(
+            &mut model, "subtract_front", &BooleanOptions::default());
+
+        let out = only_child(&model);
+        match out.as_ref() {
+            Element::Path(p) => {
+                assert_eq!(
+                    p.width_points.len(),
+                    1,
+                    "the survivor's variable-width profile must survive the cut"
+                );
+                assert_eq!(
+                    p.stroke_brush.as_deref(),
+                    Some("b1"),
+                    "the survivor's brush must survive the cut"
+                );
+            }
+            other => panic!(
+                "a survivor carrying a stroke profile must emit Path (the \
+                 superset), never a lossy demotion; got {:?}",
+                std::mem::discriminant(other)
+            ),
+        }
+    }
 
     fn rich_rect(
         x: f64, w: f64, id: &str, name: Option<&str>, opacity: f64,
@@ -7644,49 +8395,322 @@ mod preservation_law_tests {
         assert!(c.id.is_some(), "fixture must carry an id");
     }
 
+    /// Two overlapping rich rects, back-to-front, selected.
+    /// back = [0..10]x[0..10] id "id-back"; front = [5..15]x[0..10] id
+    /// "id-front". Union bbox is therefore [0..15]x[0..10].
+    fn rich_pair(back_name: Option<&str>, front_name: Option<&str>,
+                 back_opacity: f64, front_opacity: f64) -> Model {
+        let back = rich_rect(0.0, 10.0, "id-back", back_name, back_opacity);
+        let front = rich_rect(5.0, 10.0, "id-front", front_name, front_opacity);
+        assert_fixture_is_rich(&back);
+        assert_fixture_is_rich(&front);
+        let layer = Element::Layer(LayerElem {
+            children: vec![Rc::new(back), Rc::new(front)],
+            isolated_blending: false,
+            knockout_group: false,
+            common: CommonProps { name: Some("L0".into()), ..Default::default() },
+        });
+        let doc = Document {
+            layers: vec![layer],
+            selected_layer: 0,
+            selection: vec![
+                ElementSelection::all(vec![0, 0]),
+                ElementSelection::all(vec![0, 1]),
+            ],
+            ..Document::default()
+        };
+        Model::new(doc, None)
+    }
+
+    /// The bbox of a Polygon's POINTS — the geometry the op produced,
+    /// unaffected by the stroke width `Element::bounds` inflates by.
+    fn polygon_point_bbox(e: &Element) -> (f64, f64, f64, f64) {
+        let Element::Polygon(p) = e else { panic!("expected a Polygon") };
+        let min_x = p.points.iter().map(|q| q.0).fold(f64::MAX, f64::min);
+        let max_x = p.points.iter().map(|q| q.0).fold(f64::MIN, f64::max);
+        let min_y = p.points.iter().map(|q| q.1).fold(f64::MAX, f64::min);
+        let max_y = p.points.iter().map(|q| q.1).fold(f64::MIN, f64::max);
+        (min_x, min_y, max_x - min_x, max_y - min_y)
+    }
+
     fn only_child(model: &Model) -> Rc<Element> {
         let children = model.document().layers[0].children().unwrap();
         assert_eq!(children.len(), 1, "expected exactly one output element");
         children[0].clone()
     }
 
+    /// The layer's children sorted by their leftmost point. DIVIDE emits its
+    /// regions in the accumulator's internal order, which is neither z-order
+    /// nor left-to-right; sorting keeps the assertions about WHICH region got
+    /// WHICH identity independent of that implementation detail.
+    fn children_by_left_edge(model: &Model) -> Vec<Rc<Element>> {
+        let mut kids: Vec<Rc<Element>> =
+            model.document().layers[0].children().unwrap().to_vec();
+        kids.sort_by(|a, b| {
+            polygon_point_bbox(a)
+                .0
+                .partial_cmp(&polygon_point_bbox(b).0)
+                .expect("finite coordinates")
+        });
+        kids
+    }
+
+    /// Every id in the document, WITH repeats — `Document::element_ids`
+    /// returns a `HashSet`, which silently dedupes exactly the duplicate this
+    /// gate exists to catch.
+    fn all_ids_with_repeats(model: &Model) -> Vec<String> {
+        fn walk(e: &Element, out: &mut Vec<String>) {
+            if let Some(id) = e.common().id.as_ref() {
+                out.push(id.clone());
+            }
+            if let Some(children) = e.children() {
+                for c in children {
+                    walk(c, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        for layer in &model.document().layers {
+            walk(layer, &mut out);
+        }
+        out
+    }
+
+    fn assert_ids_unique(model: &Model, what: &str) {
+        let seen = all_ids_with_repeats(model);
+        let mut sorted = seen.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(
+            sorted.len(),
+            seen.len(),
+            "{what} left a duplicate id in the document: {seen:?}"
+        );
+    }
+
     // ── §3.3 / cardinality law: the N -> 1 boolean arm ────────────────────
 
+    /// THE REJECTED RULE IN DISGUISE. `front.common().clone()` carries the
+    /// FRONTMOST operand's id through an N -> 1 merge — "the frontmost source
+    /// keeps the id", elected by z-order. Identity is preservable exactly
+    /// when the edit is 1 -> 1 (the cardinality law), so the union product
+    /// must wear an id that belonged to NEITHER operand.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_union_mints_an_id_that_was_no_operand_s() {}
+    fn boolean_union_mints_an_id_that_was_no_operand_s() {
+        let mut model = rich_pair(None, None, 0.5, 0.5);
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        let out = only_child(&model);
+        // MANDATORY GEOMETRY PAIRING: the union really is the [0..15] bar.
+        let (bx, by, bw, bh) = polygon_point_bbox(&out);
+        assert!((bx - 0.0).abs() < 1e-9 && (by - 0.0).abs() < 1e-9
+                && (bw - 15.0).abs() < 1e-9 && (bh - 10.0).abs() < 1e-9,
+                "union bbox should be [0..15]x[0..10], got {bx},{by},{bw},{bh}");
+        let id = out.common().id.clone();
+        assert!(id.is_some(), "an N->1 merge mints a fresh id, it does not \
+                               leave the product identity-less");
+        assert_ne!(id.as_deref(), Some("id-front"),
+                   "the frontmost operand's id survived an N->1 merge — the \
+                    rule JYH rejected twice, wearing ..clone() as a hat");
+        assert_ne!(id.as_deref(), Some("id-back"),
+                   "the backmost operand's id survived an N->1 merge");
+    }
 
+    /// Uniqueness (REFERENCE_GRAPH.md §2.5): whatever the merge mints must
+    /// not collide with an id still live in the document.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_union_minted_id_avoids_live_ids() {}
+    fn boolean_union_minted_id_avoids_live_ids() {
+        let mut model = rich_pair(None, None, 0.5, 0.5);
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        let ids = model.document().element_ids();
+        let out = only_child(&model);
+        let id = out.common().id.clone().unwrap();
+        // The only element left is the product, so its id is the only one.
+        assert!(ids.contains(&id));
+        assert_eq!(ids.len(), 1, "no stale operand id may linger");
+    }
 
+    /// §3.3: a field the op does not speak to follows UNANIMITY. `mask`,
+    /// `visibility` and `tool_origin` agree across both operands here, so
+    /// they carry — no winner is elected, the value is simply well-defined.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_union_carries_unanimous_non_paint_fields() {}
+    fn boolean_union_carries_unanimous_non_paint_fields() {
+        let mut model = rich_pair(None, None, 0.5, 0.5);
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        let out = only_child(&model);
+        let c = out.common();
+        assert_eq!(c.mask, Some(Box::new(a_mask())),
+                   "a unanimous mask is preservation, not a guess");
+        assert_eq!(c.visibility, Visibility::Outline,
+                   "a unanimous visibility carries");
+        assert_eq!(c.tool_origin.as_deref(), Some("blob_brush"),
+                   "a unanimous capability marker carries (T6)");
+    }
 
+    /// THE MULTI-MEMBER RELATION, twin of JasSwift's
+    /// `groupingTheBackOperandsDoesNotChangeTheBooleanResult`.
+    ///
+    /// The cross-language container relation seeds with `wrap_at`, which wraps
+    /// exactly ONE leaf, because the property it serves -- an operation on a
+    /// group equals the same operation on its member -- is only true for one.
+    /// No single-member document can express a two-member electorate
+    /// disagreeing, so that whole class sits outside what the relation can say.
+    /// JasSwift carried four divergences in that blind spot; this port did not,
+    /// and this test is what keeps it that way.
+    ///
+    /// The generalisation: GROUPING A CONTIGUOUS RUN OF OPERANDS DOES NOT
+    /// CHANGE THE RESULT, which follows from the container ruling (a selected
+    /// group is shorthand for its members).
+    ///
+    /// SCOPED TO THE BACK RUN, deliberately. Paint, opacity and blend mode all
+    /// resolve through the FRONTMOST operand's first paintable leaf, so wrapping
+    /// the frontmost operand legitimately changes the answer and the relation is
+    /// false there. Wrapping the back run leaves it exact.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn grouping_the_back_operands_does_not_change_the_boolean_result() {}
+    fn grouping_the_back_operands_does_not_change_the_boolean_result() {
+        fn plain(x: f64, name: Option<&str>, id: Option<&str>, locked: bool) -> Element {
+            Element::Rect(RectElem {
+                x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+                fill: Some(Fill::new(Color::BLACK)),
+                stroke: None,
+                common: CommonProps {
+                    locked,
+                    name: name.map(|s| s.to_string()),
+                    id: id.map(|s| s.to_string()),
+                    ..Default::default()
+                },
+                fill_gradient: None,
+                stroke_gradient: None,
+            })
+        }
+        fn build(grouped: bool) -> Model {
+            // Two back operands that DISAGREE, so a lost vote is visible.
+            let a = plain(0.0, Some("aye"), Some("id-a"), true);
+            let b = plain(2.0, Some("bee"), None, false);
+            let c = plain(4.0, None, None, true);
+            let children: Vec<Rc<Element>> = if grouped {
+                vec![
+                    Rc::new(Element::Group(GroupElem {
+                        children: vec![Rc::new(a), Rc::new(b)],
+                        common: CommonProps::default(),
+                        isolated_blending: false,
+                        knockout_group: false,
+                    })),
+                    Rc::new(c),
+                ]
+            } else {
+                vec![Rc::new(a), Rc::new(b), Rc::new(c)]
+            };
+            let selection = (0..children.len())
+                .map(|i| ElementSelection::all(vec![0, i]))
+                .collect();
+            let layer = Element::Layer(LayerElem {
+                children,
+                isolated_blending: false,
+                knockout_group: false,
+                common: CommonProps { name: Some("L0".into()), ..Default::default() },
+            });
+            Model::new(Document {
+                layers: vec![layer], selected_layer: 0, selection,
+                ..Document::default()
+            }, None)
+        }
+        for op in ["union", "intersection", "exclude"] {
+            let (mut g, mut u) = (build(true), build(false));
+            Controller::apply_destructive_boolean(&mut g, op, &BooleanOptions::default());
+            Controller::apply_destructive_boolean(&mut u, op, &BooleanOptions::default());
+            let (go, uo) = (only_child(&g), only_child(&u));
+            let (gc, uc) = (go.common(), uo.common());
+            assert_eq!(gc.name, uc.name, "{op}: grouping the back run moved `name`");
+            assert_eq!(gc.locked, uc.locked, "{op}: grouping moved `locked`");
+            assert_eq!(gc.visibility, uc.visibility, "{op}: grouping moved `visibility`");
+            assert_eq!(gc.mode, uc.mode, "{op}: grouping moved `mode`");
+            assert_eq!(gc.id.is_none(), uc.id.is_none(),
+                       "{op}: grouping moved whether an identity was at stake");
+        }
+    }
 
+    /// §3.3: sources DISAGREE on `visibility`, so the fresh element's
+    /// documented default stands. Nothing geometric elects a winner.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_union_disagreeing_field_falls_to_the_default() {}
+    fn boolean_union_disagreeing_field_falls_to_the_default() {
+        let mut model = rich_pair(None, None, 0.5, 0.5);
+        // Make the back operand disagree on visibility only.
+        {
+            let doc = model.document().clone();
+            let mut back = (*doc.get_element(&vec![0, 0]).unwrap()).clone();
+            back.common_mut().visibility = Visibility::Invisible;
+            let new_doc = doc.replace_element(&vec![0, 0], back);
+            model.edit_document(new_doc);
+        }
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        let out = only_child(&model);
+        assert_eq!(out.common().visibility, CommonProps::default().visibility,
+                   "disagreeing sources must fall to the default, never elect \
+                    the frontmost");
+    }
 
+    /// RATIFIED ANSWER (1), ASSERTING-SOURCES: a source that asserts a name
+    /// carries it; a silent source does not veto. "hull" + unnamed -> "hull".
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_union_name_carries_from_the_only_asserting_source() {}
+    fn boolean_union_name_carries_from_the_only_asserting_source() {
+        let mut model = rich_pair(Some("hull"), None, 0.5, 0.5);
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        assert_eq!(only_child(&model).common().name.as_deref(), Some("hull"),
+                   "the only name asserted must survive the merge");
+    }
 
+    /// ASSERTING-SOURCES, the other direction: two sources both assert and
+    /// they disagree, so the name dies. No winner by z-order.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_union_name_dies_when_asserting_sources_disagree() {}
+    fn boolean_union_name_dies_when_asserting_sources_disagree() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.5, 0.5);
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        assert_eq!(only_child(&model).common().name, None,
+                   "two asserted names disagree -> the default, not the \
+                    frontmost's word");
+    }
 
+    /// The ratified BOOLEAN.md paint rule is FOUR properties — fill, stroke,
+    /// opacity, blend mode — from the frontmost operand. That rule is what
+    /// the op SPEAKS TO (T1), so it is preserved by the fix, not swept away
+    /// with the id. Disagreeing opacities here prove it is the frontmost's
+    /// value and not a unanimity accident.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_union_still_takes_the_frontmost_s_four_paint_properties() {}
+    fn boolean_union_still_takes_the_frontmost_s_four_paint_properties() {
+        let mut model = rich_pair(None, None, 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "union", &BooleanOptions::default());
+        let out = only_child(&model);
+        assert_eq!(out.common().opacity, 0.75,
+                   "opacity is paint: the frontmost operand's, per BOOLEAN.md");
+        assert_eq!(out.common().mode, BlendMode::Multiply);
+        assert!(out.fill().is_some());
+        assert!(out.stroke().is_some());
+    }
 
+    /// §3.6: a SUBTRACT_FRONT survivor is 1 -> 1, so its identity LIVES.
+    /// The fix to the N->1 arm must not leak into the survivor arms.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_subtract_front_survivor_keeps_its_own_identity() {}
+    fn boolean_subtract_front_survivor_keeps_its_own_identity() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "subtract_front", &BooleanOptions::default());
+        let out = only_child(&model);
+        let (bx, _, bw, _) = polygon_point_bbox(&out);
+        assert!((bx - 0.0).abs() < 1e-9 && (bw - 5.0).abs() < 1e-9,
+                "subtract_front leaves [0..5], got x={bx} w={bw}");
+        assert_eq!(out.common().id.as_deref(), Some("id-back"),
+                   "a 1->1 survivor keeps its id");
+        assert_eq!(out.common().name.as_deref(), Some("hull"),
+                   "a 1->1 survivor keeps its name");
+        assert_eq!(out.common().opacity, 0.25, "and its own paint");
+    }
 
     // ── §3.2 / §3.6 DIVIDE row: the 1 -> N arm ────────────────────────────
     //
@@ -7699,21 +8723,87 @@ mod preservation_law_tests {
     // So the FRONT operand is split 1 -> 2 and the BACK operand is not split
     // at all — one fixture exercising both sides of the cardinality law.
 
+    /// The violation, stated as a document invariant. The arm handed EVERY
+    /// output region the designated operand's whole `common`, id included, so
+    /// the front operand's two fragments both wore `id-front` — two live
+    /// elements sharing one identity, which is the silent-rebinding hazard
+    /// §3.7 exists to prevent and strictly worse than a loud break.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_divide_leaves_no_duplicate_id_in_the_document() {}
+    fn boolean_divide_leaves_no_duplicate_id_in_the_document() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "divide", &BooleanOptions::default());
+        // MANDATORY GEOMETRY PAIRING: the partition really is the three bars.
+        let kids = children_by_left_edge(&model);
+        assert_eq!(kids.len(), 3, "divide of two overlapping rects -> 3 regions");
+        for (i, want) in [(0usize, (0.0, 5.0)), (1, (5.0, 5.0)), (2, (10.0, 5.0))] {
+            let (bx, _, bw, _) = polygon_point_bbox(&kids[i]);
+            assert!((bx - want.0).abs() < 1e-9 && (bw - want.1).abs() < 1e-9,
+                    "region {i} should be x={} w={}, got x={bx} w={bw}",
+                    want.0, want.1);
+        }
+        assert_ids_unique(&model, "divide");
+    }
 
+    /// §3.2 / the cardinality law: the operand that was SPLIT is 1 -> N, so
+    /// its identity dies and every fragment wears a FRESH id — fresh meaning
+    /// "not in the pre-edit id set", and distinct from its siblings'.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_divide_split_operand_s_fragments_wear_fresh_distinct_ids() {}
+    fn boolean_divide_split_operand_s_fragments_wear_fresh_distinct_ids() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        let before: std::collections::HashSet<String> =
+            model.document().element_ids();
+        Controller::apply_destructive_boolean(
+            &mut model, "divide", &BooleanOptions::default());
+        let kids = children_by_left_edge(&model);
+        // kids[1] = [5..10] and kids[2] = [10..15] both came from the FRONT
+        // operand, which is therefore 1 -> 2.
+        let a = kids[1].common().id.clone().expect("a split fragment is identified");
+        let b = kids[2].common().id.clone().expect("a split fragment is identified");
+        assert_ne!(a, b, "two fragments of one operand may not share an id");
+        for id in [&a, &b] {
+            assert!(!before.contains(id),
+                    "fragment id {id:?} was already in the document before the \
+                     split — the designated operand's identity rode out on a \
+                     1 -> N edit");
+        }
+    }
 
+    /// §3.2: identity is the ONLY thing a split takes. Appearance, the
+    /// unspoken-to fields and `name` copy to every fragment.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_divide_fragments_copy_name_and_unspoken_fields() {}
+    fn boolean_divide_fragments_copy_name_and_unspoken_fields() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "divide", &BooleanOptions::default());
+        let kids = children_by_left_edge(&model);
+        for i in [1usize, 2] {
+            let c = kids[i].common();
+            assert_eq!(c.name.as_deref(), Some("keel"),
+                       "a split copies the source's name to every fragment");
+            assert_eq!(c.opacity, 0.75, "and its paint");
+            assert_eq!(c.mode, BlendMode::Multiply);
+            assert_eq!(c.visibility, Visibility::Outline);
+            assert_eq!(c.mask, Some(Box::new(a_mask())));
+            assert_eq!(c.tool_origin.as_deref(), Some("blob_brush"));
+        }
+    }
 
+    /// The other side of the same law, and the guard that the fix does not
+    /// over-reach: the BACK operand contributes exactly ONE region, so that
+    /// region is 1 -> 1 and its identity is preservable — killing it would be
+    /// as much a violation as carrying it through the split.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_divide_unsplit_operand_keeps_its_identity() {}
+    fn boolean_divide_unsplit_operand_keeps_its_identity() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "divide", &BooleanOptions::default());
+        let kids = children_by_left_edge(&model);
+        assert_eq!(kids[0].common().id.as_deref(), Some("id-back"),
+                   "the operand divide did not split is 1 -> 1: its id lives");
+        assert_eq!(kids[0].common().name.as_deref(), Some("hull"));
+        assert_eq!(kids[0].common().opacity, 0.25);
+    }
 
     // ── §3.6 MERGE row: singleton survives, multi is an N -> 1 ────────────
     //
@@ -7721,51 +8811,277 @@ mod preservation_law_tests {
     // survivors ([0..5] from back, [5..15] from front) merge into one
     // [0..15] bar — a two-contributor group, i.e. an N -> 1.
 
+    /// THE REJECTED RULE, IN PLAIN TEXT. The merge arm elected the frontmost
+    /// contributor's whole `common` — id and name included — and its own
+    /// comment stated the z-order election outright ("j is frontmost; its
+    /// stroke/common wins"). z-order is geometry, so T3 forbids it: the
+    /// product of an N -> 1 wears an id that belonged to NEITHER contributor.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_merge_multi_contributor_group_mints_a_fresh_id() {}
+    fn boolean_merge_multi_contributor_group_mints_a_fresh_id() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "merge", &BooleanOptions::default());
+        let out = only_child(&model);
+        // MANDATORY GEOMETRY PAIRING: the merged bar really is [0..15].
+        let (bx, by, bw, bh) = polygon_point_bbox(&out);
+        assert!((bx - 0.0).abs() < 1e-9 && (by - 0.0).abs() < 1e-9
+                && (bw - 15.0).abs() < 1e-9 && (bh - 10.0).abs() < 1e-9,
+                "merge bbox should be [0..15]x[0..10], got {bx},{by},{bw},{bh}");
+        let id = out.common().id.clone();
+        assert!(id.is_some(), "an N->1 merge mints a fresh id");
+        assert_ne!(id.as_deref(), Some("id-front"),
+                   "the frontmost CONTRIBUTOR's id survived an N->1 merge — \
+                    the rejected rule, elected by z-order");
+        assert_ne!(id.as_deref(), Some("id-back"));
+        assert_ids_unique(&model, "merge");
+    }
 
+    /// ASSERTING-SOURCES (JYH's ratified answer (1)) reaches this arm too:
+    /// the only asserted name survives. Under the z-order election the
+    /// BACKmost contributor's word was simply deleted.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_merge_name_carries_from_the_only_asserting_contributor() {}
+    fn boolean_merge_name_carries_from_the_only_asserting_contributor() {
+        let mut model = rich_pair(Some("hull"), None, 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "merge", &BooleanOptions::default());
+        assert_eq!(only_child(&model).common().name.as_deref(), Some("hull"),
+                   "the only name asserted must survive the merged group");
+    }
 
+    /// §3.3: contributors DISAGREE on a field the op does not speak to, so
+    /// the fresh element's documented default stands. Under the z-order
+    /// election the frontmost's value won instead.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_merge_disagreeing_field_falls_to_the_default() {}
+    fn boolean_merge_disagreeing_field_falls_to_the_default() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        {
+            let doc = model.document().clone();
+            let mut back = (*doc.get_element(&vec![0, 0]).unwrap()).clone();
+            back.common_mut().visibility = Visibility::Invisible;
+            let new_doc = doc.replace_element(&vec![0, 0], back);
+            model.edit_document(new_doc);
+        }
+        Controller::apply_destructive_boolean(
+            &mut model, "merge", &BooleanOptions::default());
+        let out = only_child(&model);
+        assert_eq!(out.common().visibility, CommonProps::default().visibility,
+                   "disagreeing contributors must fall to the default");
+        assert_eq!(out.common().name, None,
+                   "two asserted names disagree -> the default");
+    }
 
+    /// GUARD: the §3.6 MERGE row keeps paint at "the frontmost contributor's",
+    /// so `opacity` and blend mode must NOT be swept away with the identity.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_merge_still_takes_the_frontmost_contributor_s_paint() {}
+    fn boolean_merge_still_takes_the_frontmost_contributor_s_paint() {
+        let mut model = rich_pair(None, None, 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "merge", &BooleanOptions::default());
+        let out = only_child(&model);
+        assert_eq!(out.common().opacity, 0.75,
+                   "opacity is paint: the frontmost contributor's");
+        assert_eq!(out.common().mode, BlendMode::Multiply);
+        assert!(out.fill().is_some());
+        assert!(out.stroke().is_some());
+    }
 
+    /// GUARD, the other arm of the same row: a merged group of ONE is a
+    /// 1 -> 1, so the survivor keeps everything. Different fill colours mean
+    /// the two trimmed survivors never join, so each group is a singleton.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_merge_singleton_group_keeps_its_own_identity() {}
+    fn boolean_merge_singleton_group_keeps_its_own_identity() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        {
+            let doc = model.document().clone();
+            let mut back = (*doc.get_element(&vec![0, 0]).unwrap()).clone();
+            let Element::Rect(r) = &mut back else { panic!("a Rect") };
+            r.fill = Some(Fill::new(Color::Rgb { r: 1.0, g: 0.0, b: 0.0, a: 1.0 }));
+            let new_doc = doc.replace_element(&vec![0, 0], back);
+            model.edit_document(new_doc);
+        }
+        Controller::apply_destructive_boolean(
+            &mut model, "merge", &BooleanOptions::default());
+        let kids = children_by_left_edge(&model);
+        assert_eq!(kids.len(), 2, "different fills never merge");
+        let (bx, _, bw, _) = polygon_point_bbox(&kids[0]);
+        assert!((bx - 0.0).abs() < 1e-9 && (bw - 5.0).abs() < 1e-9,
+                "the back survivor is the trimmed [0..5], got x={bx} w={bw}");
+        assert_eq!(kids[0].common().id.as_deref(), Some("id-back"),
+                   "a one-contributor merge group is 1 -> 1: its id lives");
+        assert_eq!(kids[0].common().name.as_deref(), Some("hull"));
+        assert_eq!(kids[1].common().id.as_deref(), Some("id-front"));
+        assert_eq!(kids[1].common().name.as_deref(), Some("keel"));
+    }
 
+    /// GUARD for the arm the merge fix shares its code with: §3.6 makes every
+    /// TRIM operand a 1 -> 1, so trim must keep preserving everything.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn boolean_trim_operands_keep_their_own_identity() {}
+    fn boolean_trim_operands_keep_their_own_identity() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::apply_destructive_boolean(
+            &mut model, "trim", &BooleanOptions::default());
+        let kids = children_by_left_edge(&model);
+        assert_eq!(kids.len(), 2);
+        let (bx, _, bw, _) = polygon_point_bbox(&kids[0]);
+        assert!((bx - 0.0).abs() < 1e-9 && (bw - 5.0).abs() < 1e-9,
+                "the back operand is trimmed to [0..5], got x={bx} w={bw}");
+        assert_eq!(kids[0].common().id.as_deref(), Some("id-back"));
+        assert_eq!(kids[0].common().name.as_deref(), Some("hull"));
+        assert_eq!(kids[0].common().opacity, 0.25);
+        assert_eq!(kids[1].common().id.as_deref(), Some("id-front"));
+        assert_eq!(kids[1].common().name.as_deref(), Some("keel"));
+        assert_eq!(kids[1].common().opacity, 0.75);
+    }
 
     // ── §3.4 WRAP: Make Compound Shape ────────────────────────────────────
 
+    /// A DUPLICATE ID, worse than a loud break. The wrapper wore the
+    /// frontmost operand's whole `common` — id included — while that operand
+    /// REMAINED a child, so two live elements shared one id and a reference
+    /// to it would silently rebind to whichever the index walk reached first.
+    /// WRAP is 0 -> 1 for the container: never a member's identity.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn compound_shape_make_never_wears_an_operand_s_id() {}
+    fn compound_shape_make_never_wears_an_operand_s_id() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::make_compound_shape_with_op(
+            &mut model, crate::geometry::live::CompoundOperation::Union);
+        let out = only_child(&model);
+        // MANDATORY GEOMETRY PAIRING: the compound really evaluates to the bar.
+        let (bx, by, bw, bh) = out.bounds();
+        assert!((bx - 0.0).abs() < 1e-9 && (by - 0.0).abs() < 1e-9
+                && (bw - 15.0).abs() < 1e-9 && (bh - 10.0).abs() < 1e-9,
+                "compound bbox should be [0..15]x[0..10], got {bx},{by},{bw},{bh}");
+        assert_ne!(out.common().id.as_deref(), Some("id-front"),
+                   "the wrapper wore the frontmost's id while the frontmost \
+                    stayed a child — two live elements, one id");
+        assert_ne!(out.common().id.as_deref(), Some("id-back"));
+    }
 
+    /// The uniqueness invariant, stated document-wide: after MAKE, walking
+    /// every element (wrapper and operands) must yield no repeated id.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn compound_shape_make_leaves_no_duplicate_id_in_the_document() {}
+    fn compound_shape_make_leaves_no_duplicate_id_in_the_document() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::make_compound_shape_with_op(
+            &mut model, crate::geometry::live::CompoundOperation::Union);
+        let mut seen: Vec<String> = Vec::new();
+        fn walk(e: &Element, seen: &mut Vec<String>) {
+            if let Some(id) = e.common().id.as_ref() {
+                seen.push(id.clone());
+            }
+            if let Element::Live(LiveVariant::CompoundShape(cs)) = e {
+                for o in &cs.operands {
+                    walk(o, seen);
+                }
+            }
+            if let Some(children) = e.children() {
+                for c in children {
+                    walk(c, seen);
+                }
+            }
+        }
+        for layer in &model.document().layers {
+            walk(layer, &mut seen);
+        }
+        let mut sorted = seen.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), seen.len(),
+                   "duplicate id after Make Compound Shape: {seen:?}");
+    }
 
+    /// §3.4: children of a WRAP are 1 -> 1 — untouched, ids and all.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn compound_shape_make_leaves_its_operands_untouched() {}
+    fn compound_shape_make_leaves_its_operands_untouched() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::make_compound_shape_with_op(
+            &mut model, crate::geometry::live::CompoundOperation::Union);
+        let out = only_child(&model);
+        let Element::Live(LiveVariant::CompoundShape(CompoundShape {
+            operands, ..
+        })) = &*out else {
+            panic!("expected a compound shape");
+        };
+        assert_eq!(operands.len(), 2);
+        assert_eq!(operands[0].common().id.as_deref(), Some("id-back"));
+        assert_eq!(operands[1].common().id.as_deref(), Some("id-front"));
+        assert_eq!(operands[0].common().name.as_deref(), Some("hull"));
+        assert_eq!(operands[1].common().name.as_deref(), Some("keel"));
+    }
 
+    /// §3.6 MAKE row: "frontmost's, per spec — paint only, never `common`".
+    /// Paint (fill / stroke / opacity / blend mode) rides; the identity and
+    /// container-structural fields do not.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn compound_shape_make_takes_paint_but_not_identity_or_mask() {}
+    fn compound_shape_make_takes_paint_but_not_identity_or_mask() {
+        let mut model = rich_pair(Some("hull"), Some("keel"), 0.25, 0.75);
+        Controller::make_compound_shape_with_op(
+            &mut model, crate::geometry::live::CompoundOperation::Union);
+        let out = only_child(&model);
+        assert_eq!(out.common().opacity, 0.75,
+                   "opacity is paint: the frontmost's");
+        assert_eq!(out.common().mode, BlendMode::Multiply,
+                   "blend mode is paint: the frontmost's");
+        assert!(out.fill().is_some());
+        assert!(out.stroke().is_some());
+        assert_eq!(out.common().name, None,
+                   "the wrapper is a fresh container, not the frontmost");
+        assert_eq!(out.common().mask, None,
+                   "a mask on an operand must not silently re-apply to the \
+                    wrapper as well (it would composite twice)");
+        assert_eq!(out.common().tool_origin, None,
+                   "a capability marker belongs to the element that earned it");
+    }
 
+    /// BUG CONTAINMENT, not law, and pinned so it cannot be mistaken for
+    /// law. `CompoundShape::evaluate_with` flattens each operand through
+    /// `element_to_polygon_set_with`, which contains ZERO transform
+    /// references — an operand's own transform is IGNORED by the evaluator,
+    /// and only the wrapper's is applied at render. So a WRAP that leaves the
+    /// wrapper's transform at its fresh default would make a compound built
+    /// from transformed operands jump to the untransformed position.
+    ///
+    /// A UNANIMOUS transform therefore carries — no winner is elected, and it
+    /// is the only transform under which the raw rings mean anything.
+    /// Disagreement takes the default, exactly as §3.3 rules for every other
+    /// field. Delete this carry when the compound evaluator becomes
+    /// transform-aware (the S-3 class), not before.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn compound_shape_make_carries_a_unanimous_transform_only() {}
+    fn compound_shape_make_carries_a_unanimous_transform_only() {
+        use crate::geometry::element::Transform;
+        let t = Transform::default().translated(12.0, 34.0);
+        // Unanimous: both operands carry the same transform -> it rides.
+        let mut model = rich_pair(None, None, 0.5, 0.5);
+        {
+            let doc = model.document().clone();
+            let mut new_doc = doc.clone();
+            for p in [vec![0, 0], vec![0, 1]] {
+                let mut e = (*doc.get_element(&p).unwrap()).clone();
+                e.common_mut().transform = Some(t);
+                new_doc = new_doc.replace_element(&p, e);
+            }
+            model.edit_document(new_doc);
+        }
+        Controller::make_compound_shape_with_op(
+            &mut model, crate::geometry::live::CompoundOperation::Union);
+        assert_eq!(only_child(&model).common().transform, Some(t),
+                   "a unanimous transform must ride the wrapper while the \
+                    compound evaluator is transform-blind");
+
+        // Disagreement: the default stands. No operand is elected.
+        let mut model = rich_pair(None, None, 0.5, 0.5);
+        {
+            let doc = model.document().clone();
+            let mut front = (*doc.get_element(&vec![0, 1]).unwrap()).clone();
+            front.common_mut().transform = Some(t);
+            let new_doc = doc.replace_element(&vec![0, 1], front);
+            model.edit_document(new_doc);
+        }
+        Controller::make_compound_shape_with_op(
+            &mut model, crate::geometry::live::CompoundOperation::Union);
+        assert_eq!(only_child(&model).common().transform, None,
+                   "disagreeing transforms must fall to the default");
+    }
 
     // ── The corner drag is a MULTI-SAMPLE gesture ─────────────────────────
 
@@ -8038,21 +9354,90 @@ mod preservation_law_tests {
         );
     }
 
+    /// THE VIOLATION, as a document invariant. Expanding an EXCLUDE compound
+    /// emits two rings, and every ring wore `cs-1` — two live elements
+    /// sharing one identity, breaching REFERENCE_GRAPH.md §2.5's uniqueness
+    /// invariant and opening the silent-rebinding hazard of §3.7.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn expand_compound_shape_leaves_no_duplicate_id_in_the_document() {}
+    fn expand_compound_shape_leaves_no_duplicate_id_in_the_document() {
+        let mut model = rich_compound(crate::geometry::live::CompoundOperation::Exclude);
+        Controller::expand_compound_shape(&mut model);
+        // MANDATORY GEOMETRY PAIRING: XOR really is the two outer bars.
+        let kids = children_by_left_edge(&model);
+        assert_eq!(kids.len(), 2, "XOR of two overlapping rects -> 2 rings");
+        for (i, want) in [(0usize, (0.0, 5.0)), (1, (10.0, 5.0))] {
+            let (bx, _, bw, _) = polygon_point_bbox(&kids[i]);
+            assert!((bx - want.0).abs() < 1e-9 && (bw - want.1).abs() < 1e-9,
+                    "ring {i} should be x={} w={}, got x={bx} w={bw}",
+                    want.0, want.1);
+        }
+        assert_ids_unique(&model, "expand compound shape");
+    }
 
+    /// §3.2 / the cardinality law: a 1 -> N expansion kills the compound's
+    /// identity and every fragment wears a FRESH id — "fresh" meaning not in
+    /// the PRE-EDIT id set (which holds the operands' ids too), and distinct
+    /// from its siblings'.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn expand_compound_shape_fragments_wear_fresh_distinct_ids() {}
+    fn expand_compound_shape_fragments_wear_fresh_distinct_ids() {
+        let mut model = rich_compound(crate::geometry::live::CompoundOperation::Exclude);
+        let before: std::collections::HashSet<String> =
+            model.document().element_ids();
+        assert!(before.contains("cs-1") && before.contains("op-back")
+                && before.contains("op-front"),
+                "the avoid-set must see the compound AND its operands: {before:?}");
+        Controller::expand_compound_shape(&mut model);
+        let kids = children_by_left_edge(&model);
+        assert_eq!(kids.len(), 2);
+        let a = kids[0].common().id.clone().expect("a fragment is identified");
+        let b = kids[1].common().id.clone().expect("a fragment is identified");
+        assert_ne!(a, b, "two fragments of one expansion may not share an id");
+        for id in [&a, &b] {
+            assert!(!before.contains(id),
+                    "fragment id {id:?} was already in the document before the \
+                     expansion — an identity rode out on a 1 -> N edit");
+        }
+    }
 
+    /// §3.2: identity is the ONLY thing the split takes. Appearance, the
+    /// unspoken-to fields and `name` copy to every fragment.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn expand_compound_shape_fragments_copy_name_and_unspoken_fields() {}
+    fn expand_compound_shape_fragments_copy_name_and_unspoken_fields() {
+        let mut model = rich_compound(crate::geometry::live::CompoundOperation::Exclude);
+        Controller::expand_compound_shape(&mut model);
+        for kid in children_by_left_edge(&model) {
+            let c = kid.common();
+            assert_eq!(c.name.as_deref(), Some("hull"),
+                       "a split copies the source's name to every fragment");
+            assert_eq!(c.opacity, 0.25, "and its paint");
+            assert_eq!(c.mode, BlendMode::Multiply);
+            assert_eq!(c.visibility, Visibility::Outline);
+            assert_eq!(c.mask, Some(Box::new(a_mask())));
+            assert_eq!(c.tool_origin.as_deref(), Some("blob_brush"));
+            // The compound's OWN paint, per the EXPAND row — not an operand's.
+            assert!(kid.fill().is_some() && kid.stroke().is_some());
+        }
+    }
 
+    /// The guard against over-reach: a compound that evaluates to ONE ring is
+    /// 1 -> 1, so its identity is preservable and killing it would be as much
+    /// a guess as carrying one that is not. Same branch DIVIDE and
+    /// `path_erase_at_rect` take.
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn expand_compound_shape_single_ring_keeps_its_identity() {}
+    fn expand_compound_shape_single_ring_keeps_its_identity() {
+        let mut model = rich_compound(crate::geometry::live::CompoundOperation::Union);
+        Controller::expand_compound_shape(&mut model);
+        let out = only_child(&model);
+        // MANDATORY GEOMETRY PAIRING: the union really is the merged bar.
+        let (bx, by, bw, bh) = polygon_point_bbox(&out);
+        assert!((bx - 0.0).abs() < 1e-9 && (by - 0.0).abs() < 1e-9
+                && (bw - 15.0).abs() < 1e-9 && (bh - 10.0).abs() < 1e-9,
+                "union bbox should be [0..15]x[0..10], got {bx},{by},{bw},{bh}");
+        assert_eq!(out.common().id.as_deref(), Some("cs-1"),
+                   "a 1 -> 1 expansion preserves the identity it could keep");
+        assert_eq!(out.common().name.as_deref(), Some("hull"));
+        assert_ids_unique(&model, "expand compound shape (single ring)");
+    }
 }
 
 

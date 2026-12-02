@@ -5971,12 +5971,108 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn live_reference_and_compound_round_trip_through_svg() {}
+    fn live_reference_and_compound_round_trip_through_svg() {
+        // Phase 2 SVG codec: a reference emits/parses as <use href="#id"> and
+        // a compound emits/parses as <g data-jas-live="compound_shape"
+        // data-jas-operation=...> — both round-trip (the compound previously
+        // demoted to a plain Group and lost its operation).
+        use crate::geometry::live::{
+            LiveVariant, CompoundShape, CompoundOperation, ReferenceElem, ElementRef,
+        };
+        use crate::geometry::element::{RectElem, CommonProps, Color, Fill};
+        let rect_at = |x: f64| RectElem {
+            x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: Some(Fill::new(Color::BLACK)), stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        };
+        let mut target = rect_at(0.0);
+        target.common.id = Some("r1".into());
+        let mut reference = ReferenceElem::new(ElementRef("r1".into()), CommonProps::default());
+        reference.common.id = Some("ref1".into());
+        let compound = CompoundShape {
+            operation: CompoundOperation::SubtractFront,
+            operands: vec![
+                std::rc::Rc::new(Element::Rect(rect_at(0.0))),
+                std::rc::Rc::new(Element::Rect(rect_at(5.0))),
+            ],
+            fill: None, stroke: None, common: CommonProps::default(),
+        };
+        let mut doc = Document::default();
+        doc.artboards.clear();
+        {
+            let kids = doc.layers[0].children_mut().unwrap();
+            kids.push(std::rc::Rc::new(Element::Rect(target)));
+            kids.push(std::rc::Rc::new(Element::Live(LiveVariant::Reference(reference))));
+            kids.push(std::rc::Rc::new(Element::Live(LiveVariant::CompoundShape(compound))));
+        }
+        let svg = document_to_svg(&doc);
+        assert!(svg.contains("<use href=\"#r1\""), "reference -> <use href: {svg}");
+        assert!(svg.contains("data-jas-operation=\"subtract_front\""),
+            "compound emits its operation: {svg}");
+        let parsed = svg_to_document(&svg);
+        let kids = parsed.layers[0].children().unwrap();
+        match kids[1].as_ref() {
+            Element::Live(LiveVariant::Reference(r)) => {
+                assert_eq!(r.target.0, "r1");
+                assert_eq!(r.common.id.as_deref(), Some("ref1"), "reference id round-trips");
+            }
+            other => panic!("expected a Reference, got {other:?}"),
+        }
+        match kids[2].as_ref() {
+            Element::Live(LiveVariant::CompoundShape(cs)) => {
+                assert_eq!(cs.operation, CompoundOperation::SubtractFront);
+                assert_eq!(cs.operands.len(), 2);
+            }
+            other => panic!("expected a CompoundShape, got {other:?}"),
+        }
+    }
 
     #[test]
-    #[ignore = "excised for O96 BOOLEAN"]
-    fn compound_wrapper_paint_round_trips_through_svg() {}
+    fn compound_wrapper_paint_round_trips_through_svg() {
+        // BOOLEAN.md: a compound shape "carries paint of its own on the
+        // wrapper", inherited from the frontmost operand at creation and
+        // independently editable after. The codec used to write no paint on
+        // the wrapper and read it back as `fill: None, stroke: None`, so a
+        // saved compound reopened unpainted and Expand carried no paint.
+        // The operands are unpainted on purpose: the wrapper's paint must
+        // not come from them. The stroke width is 1.5 pt = 2 px exactly, so
+        // the pt/px conversion adds no rounding to the comparison.
+        use crate::geometry::live::{LiveVariant, CompoundShape, CompoundOperation};
+        use crate::geometry::element::{RectElem, CommonProps, Color, Fill, Stroke};
+        let rect_at = |x: f64| RectElem {
+            x, y: 0.0, width: 10.0, height: 10.0, rx: 0.0, ry: 0.0,
+            fill: None, stroke: None,
+            common: CommonProps::default(), fill_gradient: None, stroke_gradient: None,
+        };
+        let blue = Color::rgb(0.0, 0.0, 1.0);
+        let red = Color::rgb(1.0, 0.0, 0.0);
+        let compound = |fill: Option<Fill>, stroke: Option<Stroke>| CompoundShape {
+            operation: CompoundOperation::Union,
+            operands: vec![
+                std::rc::Rc::new(Element::Rect(rect_at(0.0))),
+                std::rc::Rc::new(Element::Rect(rect_at(5.0))),
+            ],
+            fill, stroke, common: CommonProps::default(),
+        };
+        let round_trip = |cs: CompoundShape| {
+            let mut doc = Document::default();
+            doc.artboards.clear();
+            doc.layers[0].children_mut().unwrap()
+                .push(std::rc::Rc::new(Element::Live(LiveVariant::CompoundShape(cs))));
+            let parsed = svg_to_document(&document_to_svg(&doc));
+            match parsed.layers[0].children().unwrap()[0].as_ref() {
+                Element::Live(LiveVariant::CompoundShape(c)) => (c.fill, c.stroke.clone()),
+                other => panic!("expected a CompoundShape, got {other:?}"),
+            }
+        };
+        let painted = round_trip(compound(Some(Fill::new(blue)), Some(Stroke::new(red, 1.5))));
+        assert_eq!(painted.0.map(|f| f.color), Some(blue), "wrapper fill round-trips");
+        assert_eq!(painted.1.as_ref().map(|s| (s.color, s.width)), Some((red, 1.5)),
+            "wrapper stroke round-trips");
+        // The control: an unpainted wrapper stays unpainted, so the arm above
+        // is not satisfied by a reader that paints every compound.
+        assert_eq!(round_trip(compound(None, None)), (None, None), "no paint stays no paint");
+    }
 
     #[test]
     fn idless_element_emits_no_id_attr() {

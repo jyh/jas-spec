@@ -236,9 +236,10 @@ pub struct WorkspaceLayout {
     saved_generation: u64,
 }
 
-/// Serializable mirror of the Boolean Options dialog state, persisted on
-/// WorkspaceLayout. Kept whole through the O96 excision: every layout's
-/// construction and load reads it.
+/// Serializable mirror of the Boolean Options dialog state. Lives on
+/// WorkspaceLayout so changes survive across sessions. Runtime state
+/// (BooleanPanelState in app_state.rs) is hydrated from this at
+/// startup and writes flow back here whenever the dialog OKs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BooleanOptionsSaved {
     pub precision: f64,

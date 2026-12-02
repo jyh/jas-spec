@@ -9,16 +9,6 @@ use crate::document::document::Document;
 use crate::geometry::element::Element;
 use crate::geometry::live::LiveVariant;
 
-/// `active_document.selection_has_compound_shape`: is any selected element a
-/// compound shape (the live kind, not any `Element::Live`)? A stale selection
-/// path is `false`, never a panic. The web view (`build_active_document_view`)
-/// and the engine's scope (`panel_scope::document_facts`) both read it here.
-pub fn selection_has_compound_shape(doc: &Document) -> bool {
-    doc.selection.iter().any(|es| {
-        matches!(doc.get_element(&es.path), Some(Element::Live(LiveVariant::CompoundShape(_))))
-    })
-}
-
 /// The Brushes panel's two gates (BRUSHES.md § Bottom toolbar;
 /// runtime_contexts.yaml): `(selection_has_brushed_stroke,
 /// selection_is_single_brushed_stroke)`. A selected element is a brushed stroke
@@ -626,9 +616,10 @@ pub fn active_document_view(
             serde_json::json!({"__path__": path_ints})
         })
         .collect();
-    // Consumed by the Boolean panel's Expand button; the engine's scope reads
-    // the same definition.
-    let selection_has_compound_shape = selection_has_compound_shape(model.document());
+    // Consumed by the Boolean panel's Expand button. The one definition
+    // lives in `boolean_host`, which the engine's scope also calls.
+    let selection_has_compound_shape =
+        crate::interpreter::boolean_host::selection_has_compound_shape(model.document());
     // The Brushes panel's two gates (W2b-18), from the one definition the
     // engine's scope also calls.
     let (has_brushed_stroke, single_brushed_stroke) =

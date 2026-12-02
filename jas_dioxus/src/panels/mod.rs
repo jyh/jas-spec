@@ -11,6 +11,7 @@ pub mod panel_menu_view;
 
 pub mod align_panel;
 pub mod artboards_panel;
+pub mod boolean_panel;
 pub mod brushes_panel;
 pub mod character_panel;
 pub mod color_panel;
@@ -52,6 +53,7 @@ pub fn panel_menu(kind: PanelKind) -> Vec<PanelMenuItem> {
         PanelKind::Paragraph => paragraph_panel::menu_items(),
         PanelKind::Artboards => artboards_panel::menu_items(),
         PanelKind::Align => align_panel::menu_items(),
+        PanelKind::Boolean => boolean_panel::menu_items(),
         PanelKind::Opacity => opacity_panel::menu_items(),
         PanelKind::MagicWand => magic_wand_panel::menu_items(),
         PanelKind::Symbols => symbols_panel::menu_items(),
@@ -59,7 +61,7 @@ pub fn panel_menu(kind: PanelKind) -> Vec<PanelMenuItem> {
         // bundle's, as it is for every other panel. Until 2026-09-26 this arm
         // returned nothing, so both menus were empty although the bundle
         // declares them (Concepts' Place Instance, each panel's Close).
-        PanelKind::Gradient | PanelKind::Concepts | PanelKind::Boolean => {
+        PanelKind::Gradient | PanelKind::Concepts => {
             panel_menu::menu_items_from_yaml(panel_kind_to_content_id(kind))
         }
     }
@@ -85,12 +87,13 @@ pub(crate) fn panel_dispatch(
         PanelKind::Paragraph => paragraph_panel::dispatch(cmd, addr, state),
         PanelKind::Artboards => artboards_panel::dispatch(cmd, addr, state),
         PanelKind::Align => { align_panel::dispatch(cmd, addr, state); Vec::new() }
+        PanelKind::Boolean => boolean_panel::dispatch(cmd, addr, state),
         PanelKind::Opacity => { opacity_panel::dispatch(cmd, addr, state); Vec::new() }
         PanelKind::MagicWand => { magic_wand_panel::dispatch(cmd, addr, state); Vec::new() }
         PanelKind::Symbols => { symbols_panel::dispatch(cmd, addr, state); Vec::new() }
         // No native module (YAML-rendered): no bespoke menu commands, so the
         // generic route runs each item's YAML action in the panel's scope.
-        PanelKind::Gradient | PanelKind::Concepts | PanelKind::Boolean => panel_menu::dispatch_yaml_menu(
+        PanelKind::Gradient | PanelKind::Concepts => panel_menu::dispatch_yaml_menu(
             panel_kind_to_content_id(kind), cmd, addr, state),
     }
 }
