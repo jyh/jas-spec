@@ -930,14 +930,14 @@ def _git_free_self_test(body):
         outer = os.path.join(tmp, "outer")
         os.makedirs(os.path.join(outer, ".git", "objects"))
         os.makedirs(os.path.join(outer, ".git", "refs", "heads"))
-        with open(os.path.join(outer, ".git", "HEAD"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(outer, ".git", "HEAD"), "w", encoding="utf-8", newline="") as fh:
             fh.write("ref: refs/heads/main\n")
         outer_before = digest(outer)
         os.environ["GIT_DIR"] = os.path.join(outer, ".git")
         os.environ["GIT_INDEX_FILE"] = os.path.join(outer, ".git", "index")
         victim = os.path.join(tmp, "victim")
         os.makedirs(victim)
-        with open(os.path.join(victim, "precious.txt"), "w", encoding="utf-8") as fh:
+        with open(os.path.join(victim, "precious.txt"), "w", encoding="utf-8", newline="") as fh:
             fh.write("the victim's one file\n")
         g = ["git", "-C", victim, "-c", "user.name=victim", "-c", "user.email=victim@example.invalid",
              "-c", "commit.gpgsign=false"]
