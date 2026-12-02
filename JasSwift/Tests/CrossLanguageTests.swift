@@ -1126,7 +1126,11 @@ private func transformedCanonicalDocument() -> Document {
     try runOperationFixture("symbols_ops.json")
 }
 
-@Test(.disabled("excised for O96 BOOLEAN")) func operationBooleanOps() {}
+/// Boolean grouping (OP_LOG.md §10 item 3): boolean_union + post-op simplify are
+/// one transaction; the gate pins the journal replays to the snapshot-path doc.
+@Test func operationBooleanOps() throws {
+    try runOperationFixture("boolean_ops.json")
+}
 
 /// PASTE AND LAYER STRUCTURE (LAYER_STRUCTURE.md R2/R3, ratified 2026-07-28).
 /// Twin of Rust `operation_paste_layers`. §5 of the brief records that
@@ -1341,7 +1345,17 @@ private func transformedCanonicalDocument() -> Document {
                 "moving_an_element_with_its_descendant_moves_only_the_root"])
 }
 
-@Test(.disabled("excised for O96 BOOLEAN")) func operationBooleanCollapseDefault() {}
+/// `state.boolean_remove_redundant_points` defaults to FALSE
+/// (`workspace/state.yaml`), so the collinear-collapse pass does NOT run on a
+/// default boolean. Two rects overlapping in x with the same y-extent: the
+/// union's top and bottom edges each carry two vertices the sweep inserted at
+/// the operands' vertical edges, and the collapse pass would delete all four.
+/// The golden pins them PRESENT, so this fixture discriminates the default
+/// rather than being blind to it. It also pins BOOLEAN.md's UNION paint rule:
+/// the result carries the frontmost operand's fill and opacity (blue, 0.5).
+@Test func operationBooleanCollapseDefault() throws {
+    try runOperationFixture("boolean_collapse_default.json")
+}
 
 // MARK: - PRESERVATION corpus — the DOCUMENT-LEVEL INVARIANT GATE
 //

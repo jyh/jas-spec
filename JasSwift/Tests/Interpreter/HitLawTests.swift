@@ -68,4 +68,15 @@ private func paintedHitCorpusRun(_ half: O96Half) throws {
                       ran: ran, skipped: skipped)
 }
 
-@Test(.disabled("excised for O96 BOOLEAN")) func aCompoundShapeHitsItsEvaluatedArea() {}
+/// A compound's own fill, which the corpus cannot carry (test_json omits a
+/// compound's paint in every port). Mirrors the reference's
+/// `test_a_compound_shape_hits_its_evaluated_area`.
+@Test func aCompoundShapeHitsItsEvaluatedArea() {
+    let ink = Fill(color: .black)
+    let a = Element.rect(Rect(x: 0, y: 0, width: 40, height: 40, fill: ink))
+    let b = Element.rect(Rect(x: 10, y: 10, width: 20, height: 20, fill: ink))
+    let cs = Element.live(.compoundShape(CompoundShape(
+        operation: .subtractFront, operands: [a, b], name: nil, fill: ink)))
+    #expect(hitLawPaintedHit(cs, 5, 5, .preview))
+    #expect(!hitLawPaintedHit(cs, 20, 20, .preview), "the hole")
+}

@@ -244,7 +244,33 @@ import Foundation
 
     // MARK: - Q6: the offset, through the WHOLE paste path
 
-    @Test(.disabled("excised for O96 BOOLEAN")) func pasteAppliesTheOffsetToACompoundThroughTheWholePath() {}
+    /// Q6. `PasteTranslateTests` pins the offset at the HELPER. This drives the
+    /// offset through `pasteClipboard` end to end for a live compound — the kind
+    /// whose offset was the previously-landed fix — so the wiring between the
+    /// paste site and the helper is watched too.
+    @Test func pasteAppliesTheOffsetToACompoundThroughTheWholePath() {
+        let pb = Self.privatePasteboard()
+        let cs = CompoundShape(operation: .union,
+                               operands: [Self.rect(0, 0, id: "op-a"),
+                                          Self.rect(5, 0, id: "op-b")],
+                               name: nil, id: "cs-1")
+        let doc0 = Document(layers: [Layer(children: [.live(.compoundShape(cs))])],
+                            selectedLayer: 0, selection: [ElementSelection.all([0, 0])])
+        let model = Model(document: doc0)
+        EditClipboard.copySelection(model, pasteboard: pb)
+        EditClipboard.pasteClipboard(model, offset: 24.0, pasteboard: pb)
+
+        let kids = model.document.layers[0].children
+        #expect(kids.count == 2, "expected 2 children, got \(kids.count)")
+        guard kids.count == 2 else { return }
+        // The pasted element must not sit on top of its source — the one outcome
+        // the offset exists to prevent.
+        let src = kids[0].bounds, pasted = kids[1].bounds
+        #expect(abs(pasted.x - (src.x + 24)) < Self.svgTol,
+                "pasted x \(pasted.x) is not source x \(src.x) + 24")
+        #expect(abs(pasted.y - (src.y + 24)) < Self.svgTol,
+                "pasted y \(pasted.y) is not source y \(src.y) + 24")
+    }
 
     /// Q6's other half: `paste_in_place` is "no offset", end to end.
     @Test func pasteInPlaceAppliesNoOffsetThroughTheWholePath() {

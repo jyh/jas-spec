@@ -620,12 +620,7 @@
       "notes": "STATUS-jas item 7: actions that write the user's preference overrides. Run inside each runner's preference suite (Swift's PreferenceWriteTests is .serialized), never the shared action corpus, because Swift's overrides are one process-wide store."
     }
   },
-  "known_gaps": [
-    {"family": "test_fixtures/operations", "file": "boolean_ops.json", "check": "port-symmetry", "reason": "excised for O96 (BOOLEAN), Swift half: the Rust operation tests that claim it are restored as control code on the Rust B5 landing (desks AJG + AJK), and its Swift consumer is still a disabled placeholder until Swift's boolean slice is re-synthesised and its tests restored (AJK, Swift). Delete this row then; the gate reports it stale once the Swift claim is back."},
-    {"family": "test_fixtures/operations", "file": "boolean_union_simplify.json", "check": "port-symmetry", "reason": "excised for O96 (BOOLEAN), Swift half: the Rust operation tests that claim it are restored as control code on the Rust B5 landing (desks AJG + AJK), and its Swift consumer is still a disabled placeholder until Swift's boolean slice is re-synthesised and its tests restored (AJK, Swift). Delete this row then; the gate reports it stale once the Swift claim is back."},
-    {"family": "test_fixtures/operations", "file": "boolean_collapse_default.json", "check": "port-symmetry", "reason": "excised for O96 (BOOLEAN), Swift half: the Rust operation tests that claim it are restored as control code on the Rust B5 landing (desks AJG + AJK), and its Swift consumer is still a disabled placeholder until Swift's boolean slice is re-synthesised and its tests restored (AJK, Swift). Delete this row then; the gate reports it stale once the Swift claim is back."},
-    {"family": "test_fixtures/operations", "file": "boolean_collapse_default_expected.json", "check": "port-symmetry", "reason": "excised for O96 (BOOLEAN), Swift half: the Rust operation tests that claim it are restored as control code on the Rust B5 landing (desks AJG + AJK), and its Swift consumer is still a disabled placeholder until Swift's boolean slice is re-synthesised and its tests restored (AJK, Swift). Delete this row then; the gate reports it stale once the Swift claim is back."}
-  ],
+  "known_gaps": [],
   "_coverage_gaps_doc": [
     "The SECOND gap list, and the opposite shape from known_gaps above.",
     "known_gaps is a suppressor: each row names one mechanical check on one",
