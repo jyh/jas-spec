@@ -4899,7 +4899,6 @@ mod tests {
     /// The boolean cases of `dialog_action_corpus_runs_on_the_engine_route`
     /// (O96 BOOLEAN). A stub's panic aborts the process here (it crosses the ABI).
     #[test]
-    #[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
     fn dialog_action_corpus_runs_on_the_engine_route_boolean_subset() {
         let _counters = crate::ffi_instr::test_lock::lock();
         dialog_action_corpus_on_the_engine_route(crate::cross_language_test::tests::O96Half::BooleanSubset);

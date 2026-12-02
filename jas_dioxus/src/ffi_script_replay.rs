@@ -308,7 +308,6 @@ fn every_input_script_replays_through_the_engine_to_its_expected_read_back() {
 /// `every_input_script_replays_through_the_engine_to_its_expected_read_back`
 /// (O96 BOOLEAN). A stub's panic aborts the process here (it crosses the ABI).
 #[test]
-#[ignore = "excised for O96 BOOLEAN: re-enable after synthesis"]
 fn every_input_script_replays_through_the_engine_to_its_expected_read_back_boolean_subset() {
     let _counters = crate::ffi_instr::test_lock::lock();
     input_scripts_replay(O96Half::BooleanSubset);
