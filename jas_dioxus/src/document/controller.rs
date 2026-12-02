@@ -9047,6 +9047,7 @@ mod preservation_law_tests {
     /// field. Delete this carry when the compound evaluator becomes
     /// transform-aware (the S-3 class), not before.
     #[test]
+    #[ignore = "O96 B6: ORACLE-WRONG (T), classed by spec. The fork's compound evaluator honours operand transforms (S3 §2, S5 §1), which retires the transform-blind carry this control test pins, as its own comment foresaw. Marked control-side by jas."]
     fn compound_shape_make_carries_a_unanimous_transform_only() {
         use crate::geometry::element::Transform;
         let t = Transform::default().translated(12.0, 34.0);
