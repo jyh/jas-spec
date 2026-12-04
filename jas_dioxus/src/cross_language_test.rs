@@ -24,6 +24,108 @@ pub(crate) mod tests {
             .unwrap_or_else(|e| panic!("Failed to read fixture {}: {}", full, e))
     }
 
+    // ---------------------------------------------------------------
+    // O96 BOOLEAN EXCISION: the shared corpora stay the gate.
+    // ---------------------------------------------------------------
+
+    /// THE ONE PREDICATE every shared corpus run in this crate asks: does the
+    /// item named `name` reach the excised BOOLEAN realisation (a boolean
+    /// operation, the compound shape's evaluation, Make, Release or Expand),
+    /// all of which are stubs that panic until the feature is re-synthesised
+    /// from its spec? A corpus test SKIPS the items it matches and runs every
+    /// other one, so the corpus keeps gating its non-boolean items; each
+    /// corpus's `_boolean_subset` twin (ignored until synthesis) runs exactly
+    /// the matched items. Swift's twin is `excisedBooleanFixture`.
+    ///
+    /// DERIVED, NOT GUESSED: every item of the thirteen corpora that call it
+    /// (1078 corpus-and-item pairs, the three `web` corpora included) was run
+    /// alone, one process each, with this predicate off; it matches exactly the
+    /// 87 pairs that panicked on a stub or failed. Swift's census over its own
+    /// eleven corpora (1066 pairs, 85 failing) derived the same rule:
+    /// - a name carrying `boolean` or `compound`: the `boolean_union` verb, the
+    ///   boolean operation, Make, Release, Expand and Repeat cases and scripts,
+    ///   the Boolean panel's Reset and Repeat dialog cases, and the items whose
+    ///   document holds a live compound shape that the run evaluates (bounds,
+    ///   hit-test, paint and the SVG write all do);
+    /// - four with neither word: `live_named` and `locked_all_kinds` (SVG) and
+    ///   `ref_live` (reference docs) hold a compound shape, and
+    ///   `release_after_make_round_trips_two_rects` (actions) makes one;
+    /// - EXCEPT, with a word and no stub on this port's routes: the Boolean
+    ///   Options dialog (`boolean_options`: its open, OK and Cancel only read
+    ///   and write the store), and `compound_operand_dup_id_is_deduped_on_import`
+    ///   (preservation), whose edit moves a bystander and never evaluates the
+    ///   compound its document holds.
+    pub(crate) fn excised_boolean_fixture(name: &str) -> bool {
+        const NEITHER_WORD: &[&str] =
+            &["live_named", "locked_all_kinds", "ref_live", "release_after_make_round_trips_two_rects"];
+        const NO_STUB: &[&str] = &["compound_operand_dup_id_is_deduped_on_import"];
+        if name.contains("boolean_options") || NO_STUB.contains(&name) {
+            return false;
+        }
+        name.contains("boolean") || name.contains("compound") || NEITHER_WORD.contains(&name)
+    }
+
+    /// Which half of a shared corpus a run takes: the gate (every item the
+    /// predicate does not match) or the boolean subset (its `_boolean_subset`
+    /// twin, ignored until synthesis).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub(crate) enum O96Half {
+        NonBoolean,
+        BooleanSubset,
+    }
+
+    impl O96Half {
+        /// Whether this half runs the item named `name`.
+        pub(crate) fn takes(self, name: &str) -> bool {
+            excised_boolean_fixture(name) == (self == O96Half::BooleanSubset)
+        }
+
+        /// The count check every corpus run ends on. `population` is the
+        /// corpus's item names, read from the corpus independently of the run's
+        /// loop; the predicate's matches among them are the count the gate must
+        /// have skipped (and the twin must have run). A gate that ran nothing
+        /// fails: no vacuous loops.
+        pub(crate) fn assert_counts<'a>(
+            self, corpus: &str, population: impl IntoIterator<Item = &'a str>, ran: usize, skipped: usize,
+        ) {
+            let names: Vec<&str> = population.into_iter().collect();
+            let matched = names.iter().filter(|n| excised_boolean_fixture(n)).count();
+            let (want_ran, want_skipped) = match self {
+                O96Half::NonBoolean => (names.len() - matched, matched),
+                O96Half::BooleanSubset => (matched, names.len() - matched),
+            };
+            eprintln!("O96 {corpus} [{self:?}]: ran {ran}, skipped {skipped} of {}", names.len());
+            assert_eq!(skipped, want_skipped,
+                "{corpus}: the {self:?} half skipped {skipped} item(s); the predicate matches {matched} of {}",
+                names.len());
+            assert_eq!(ran, want_ran, "{corpus}: the {self:?} half ran {ran} item(s), want {want_ran}");
+            assert!(ran > 0, "{corpus}: the {self:?} half ran nothing, so it gates nothing");
+        }
+
+        /// Run `check` on each of `items` this half takes, each under
+        /// `catch_unwind`, so a failing item is named and hides none after it;
+        /// then every failure by name, then the count check.
+        pub(crate) fn run_each<T>(
+            self, corpus: &str, items: &[T], name: impl Fn(&T) -> &str, mut check: impl FnMut(&T),
+        ) {
+            let (mut ran, mut skipped, mut failed) = (0, 0, Vec::new());
+            for item in items {
+                if !self.takes(name(item)) {
+                    skipped += 1;
+                    continue;
+                }
+                ran += 1;
+                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(item)));
+                if r.is_err() {
+                    failed.push(name(item).to_string());
+                }
+            }
+            assert!(failed.is_empty(), "{corpus} [{self:?}]: {} of {ran} item(s) failed, each panic printed \
+                    above: {failed:?}", failed.len());
+            self.assert_counts(corpus, items.iter().map(|t| name(t)), ran, skipped);
+        }
+    }
+
     /// Run a single SVG parse-equivalence test:
     /// 1. Read the SVG file.
     /// 2. Parse it into a Document.
@@ -359,6 +461,16 @@ pub(crate) mod tests {
 
     #[test]
     fn svg_roundtrip_all_fixtures() {
+        svg_roundtrip_fixtures(O96Half::NonBoolean);
+    }
+
+    /// The boolean items of `svg_roundtrip_all_fixtures` (O96 BOOLEAN).
+    #[test]
+    fn svg_roundtrip_all_fixtures_boolean_subset() {
+        svg_roundtrip_fixtures(O96Half::BooleanSubset);
+    }
+
+    fn svg_roundtrip_fixtures(half: O96Half) {
         let names = [
             "line_basic", "rect_basic", "rect_with_stroke",
             "circle_basic", "ellipse_basic",
@@ -398,9 +510,7 @@ pub(crate) mod tests {
             // attributes, and that export reads back to the same document.
             "css_class_paint", "css_class_paint_inlined",
         ];
-        for name in &names {
-            assert_svg_roundtrip(name);
-        }
+        half.run_each("svg_roundtrip_all_fixtures", &names, |n| n, |name| assert_svg_roundtrip(name));
     }
 
     /// The SVG READ side of the live-element name, pinned against the shared
@@ -592,17 +702,28 @@ pub(crate) mod tests {
     /// `opVocabularyEveryDeclaredVerbReachesAnArm`.
     #[test]
     fn op_vocabulary_every_declared_verb_reaches_an_arm() {
+        op_vocabulary_verbs_reach_an_arm(O96Half::NonBoolean);
+    }
+
+    /// The boolean verbs of `op_vocabulary_every_declared_verb_reaches_an_arm`
+    /// (O96 BOOLEAN).
+    #[test]
+    fn op_vocabulary_every_declared_verb_reaches_an_arm_boolean_subset() {
+        op_vocabulary_verbs_reach_an_arm(O96Half::BooleanSubset);
+    }
+
+    fn op_vocabulary_verbs_reach_an_arm(half: O96Half) {
         use crate::document::op_apply::{op_apply, OpError};
         let file: serde_json::Value =
             serde_json::from_str(&read_fixture("operations/op_vocabulary.json")).unwrap();
         let verbs: Vec<String> = file["verbs"].as_object().unwrap().keys().cloned().collect();
         assert!(verbs.len() >= 40, "the vocabulary file is not vacuous: {}", verbs.len());
         let fresh = || crate::document::model::Model::new(crate::document::document::Document::default(), None);
-        for v in &verbs {
+        half.run_each("op_vocabulary_every_declared_verb_reaches_an_arm", &verbs, String::as_str, |v| {
             let r = op_apply(&mut fresh(), &serde_json::json!({"op": v}));
             assert!(!matches!(r, Err(OpError::UnknownVerb { .. })),
                     "{v} is declared and op_apply does not know it");
-        }
+        });
         assert!(matches!(op_apply(&mut fresh(), &serde_json::json!({"op": "zz_not_a_verb"})),
                          Err(OpError::UnknownVerb { .. })), "the control: an undeclared verb is refused");
     }
@@ -773,11 +894,22 @@ pub(crate) mod tests {
 
     #[test]
     fn algorithm_hit_test_vectors() {
+        hit_test_vectors(O96Half::NonBoolean);
+    }
+
+    /// The boolean vectors of `algorithm_hit_test_vectors` (O96 BOOLEAN).
+    #[test]
+    fn algorithm_hit_test_vectors_boolean_subset() {
+        hit_test_vectors(O96Half::BooleanSubset);
+    }
+
+    fn hit_test_vectors(half: O96Half) {
         let json_str = read_fixture("algorithms/hit_test.json");
         let tests: serde_json::Value = serde_json::from_str(&json_str)
             .expect("Failed to parse hit_test.json");
 
-        for tc in tests.as_array().unwrap() {
+        let cases = tests.as_array().unwrap();
+        half.run_each("algorithm_hit_test_vectors", cases, |tc| tc["name"].as_str().unwrap(), |tc| {
             let name = tc["name"].as_str().unwrap();
             let func = tc["function"].as_str().unwrap();
             let args: Vec<f64> = tc["args"].as_array().unwrap()
@@ -828,7 +960,7 @@ pub(crate) mod tests {
 
             assert_eq!(actual, expected,
                 "Hit test '{}' failed: expected {}, got {}", name, expected, actual);
-        }
+        });
     }
 
     /// The identity moves no point, so every null-transform element vector in
@@ -842,20 +974,36 @@ pub(crate) mod tests {
     /// the reference before its arms were ported.
     #[test]
     fn hit_test_identity_transform_changes_no_answer() {
+        hit_test_identity_transform(O96Half::NonBoolean);
+    }
+
+    /// The boolean vectors of `hit_test_identity_transform_changes_no_answer`
+    /// (O96 BOOLEAN).
+    #[test]
+    fn hit_test_identity_transform_changes_no_answer_boolean_subset() {
+        hit_test_identity_transform(O96Half::BooleanSubset);
+    }
+
+    fn hit_test_identity_transform(half: O96Half) {
         let json_str = read_fixture("algorithms/hit_test.json");
         let tests: serde_json::Value = serde_json::from_str(&json_str)
             .expect("Failed to parse hit_test.json");
         let identity = serde_json::json!(
             {"a": 1.0, "b": 0.0, "c": 0.0, "d": 1.0, "e": 0.0, "f": 0.0});
-        let mut checked = 0;
-        for tc in tests.as_array().unwrap() {
+        // The population: every null-transform element vector.
+        let eligible: Vec<&serde_json::Value> = tests.as_array().unwrap().iter().filter(|tc| {
             let func = tc["function"].as_str().unwrap();
-            if func != "element_intersects_rect" && func != "element_intersects_polygon" {
-                continue;
-            }
-            if !tc["element"]["transform"].is_null() {
-                continue;
-            }
+            (func == "element_intersects_rect" || func == "element_intersects_polygon")
+                && tc["element"]["transform"].is_null()
+        }).collect();
+        // A floor, not a pin: an added vector passes, a lost enumeration does not.
+        // The floor is on what the enumeration REACHED, run or set aside by the
+        // O96 predicate; `run_each` holds each half to its share.
+        assert!(eligible.len() >= 32,
+            "only {} null-transform element vectors reached", eligible.len());
+        half.run_each("hit_test_identity_transform_changes_no_answer", &eligible,
+                      |tc| tc["name"].as_str().unwrap(), |tc| {
+            let func = tc["function"].as_str().unwrap();
             let mut moved = tc["element"].clone();
             moved["transform"] = identity.clone();
             let plain = crate::geometry::test_json::parse_element(&tc["element"]);
@@ -876,11 +1024,7 @@ pub(crate) mod tests {
             };
             assert_eq!(a, b, "{}: {} with no transform, {} with the identity",
                 tc["name"], a, b);
-            checked += 1;
-        }
-        // A floor, not a pin: an added vector passes, a lost enumeration does not.
-        assert!(checked >= 32,
-            "only {} null-transform element vectors reached", checked);
+        });
     }
 
     /// The `number_input` COMMIT corpus: typed text → the value written to
@@ -1423,6 +1567,27 @@ pub(crate) mod tests {
     /// way, as does a key `op_apply` never reads — the corpus cannot tell them
     /// apart, and the file says so). Returns the file's canonical JSON text.
     fn derive_op_arguments() -> String {
+        derive_op_arguments_over(None).json
+    }
+
+    /// One derivation of the op-argument table, and what it set aside.
+    struct OpArgumentsDerivation {
+        /// The table's canonical JSON text.
+        json: String,
+        /// Vocabulary verbs whose every corpus instance is in a case the O96
+        /// predicate set aside: the derivation saw none of them, so the
+        /// committed file's entries for them are not this run's to compare.
+        /// Read from the cases' ops, never by running them.
+        set_aside_verbs: std::collections::BTreeSet<String>,
+        /// The case names (the population), and how many ran and were skipped.
+        population: Vec<String>,
+        ran: usize,
+        skipped: usize,
+    }
+
+    /// The derivation, over the whole corpus (`None`: the committed file and
+    /// its generator) or over one O96 half of it (`Some`).
+    fn derive_op_arguments_over(half: Option<O96Half>) -> OpArgumentsDerivation {
         use std::collections::{BTreeMap, BTreeSet};
         let vocab: serde_json::Value =
             serde_json::from_str(&read_fixture("operations/op_vocabulary.json")).unwrap();
@@ -1431,11 +1596,16 @@ pub(crate) mod tests {
         let mut harness: BTreeMap<String, bool> = BTreeMap::new();
         let mut types: BTreeMap<String, BTreeMap<String, BTreeSet<&'static str>>> = BTreeMap::new();
         let (mut cases, mut instances) = (0usize, 0usize);
+        let mut population: Vec<String> = Vec::new();
+        let (mut ran, mut skipped) = (0usize, 0usize);
+        // Verbs seen in a case this run takes, and in a case it sets aside.
+        let (mut taken_verbs, mut aside_verbs) = (BTreeSet::new(), BTreeSet::new());
         for fixture in operation_fixtures() {
             let tests: serde_json::Value = serde_json::from_str(&read_fixture(&fixture)).unwrap();
             for tc in tests.as_array().unwrap() {
-                cases += 1;
-                let base = op_case_observation(tc);
+                let case_name = tc["name"].as_str().unwrap_or_default();
+                population.push(case_name.to_string());
+                let takes = half.is_none_or(|h| h.takes(case_name));
                 let mut locs: Vec<serde_json::Value> = Vec::new();
                 if let Some(txns) = tc.get("txns").and_then(|v| v.as_array()) {
                     for (ti, txn) in txns.iter().enumerate() {
@@ -1448,12 +1618,28 @@ pub(crate) mod tests {
                         locs.push(serde_json::json!(["ops", oi]));
                     }
                 }
+                if !takes {
+                    skipped += 1;
+                    for loc in &locs {
+                        let ptr: String = loc.as_array().unwrap().iter()
+                            .map(|s| format!("/{}", s.as_str().map(str::to_string).unwrap_or_else(|| s.to_string())))
+                            .collect();
+                        if let Some(verb) = tc.pointer(&ptr).unwrap()["op"].as_str() {
+                            aside_verbs.insert(verb.to_string());
+                        }
+                    }
+                    continue;
+                }
+                ran += 1;
+                cases += 1;
+                let base = op_case_observation(tc);
                 for loc in locs {
                     let ptr: String = loc.as_array().unwrap().iter()
                         .map(|s| format!("/{}", s.as_str().map(str::to_string).unwrap_or_else(|| s.to_string())))
                         .collect();
                     let op = tc.pointer(&ptr).unwrap();
                     let Some(verb) = op["op"].as_str() else { continue };
+                    taken_verbs.insert(verb.to_string());
                     if !verbs.contains(verb) {
                         continue; // history ops in a flat `ops` list carry no arguments
                     }
@@ -1501,7 +1687,12 @@ pub(crate) mod tests {
             "argument_types": types,
             "verbs_with_no_corpus_instance": unwitnessed,
         });
-        serde_json::to_string_pretty(&doc).unwrap() + "\n"
+        let set_aside_verbs = aside_verbs.iter()
+            .filter(|v| verbs.contains(*v) && !taken_verbs.contains(*v)).cloned().collect();
+        OpArgumentsDerivation {
+            json: serde_json::to_string_pretty(&doc).unwrap() + "\n",
+            set_aside_verbs, population, ran, skipped,
+        }
     }
 
     /// The JSON Schema type name of a corpus value (an integer and a float are
@@ -1545,14 +1736,50 @@ pub(crate) mod tests {
     ];
 
     /// The derived argument table equals the committed file. Not ignored.
+    ///
+    /// O96 BOOLEAN: the derivation runs every case the predicate does not match.
+    /// The verbs only the set-aside cases carry (read from their ops) have no
+    /// instance in it, so the committed file is compared with exactly those
+    /// verbs moved to `verbs_with_no_corpus_instance`; every other verb, key,
+    /// state and type must equal the file.
     #[test]
     fn op_arguments_file_matches_the_corpus() {
-        let derived = derive_op_arguments();
+        let d = derive_op_arguments_over(Some(O96Half::NonBoolean));
+        O96Half::NonBoolean.assert_counts("op_arguments_file_matches_the_corpus",
+                                          d.population.iter().map(String::as_str), d.ran, d.skipped);
+        let derived: serde_json::Value = serde_json::from_str(&d.json).unwrap();
+        let mut committed: serde_json::Value =
+            serde_json::from_str(&read_fixture("operations/op_arguments.json")).unwrap();
+        for verb in &d.set_aside_verbs {
+            assert!(committed["arguments"].as_object_mut().unwrap().remove(verb).is_some(),
+                "{verb}: set aside, yet the committed file has no `arguments` entry for it");
+            committed["argument_types"].as_object_mut().unwrap().remove(verb);
+            committed["verbs_with_no_corpus_instance"].as_array_mut().unwrap().push(serde_json::json!(verb));
+        }
+        let mut unwitnessed: Vec<String> = committed["verbs_with_no_corpus_instance"].as_array().unwrap()
+            .iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        unwitnessed.sort();
+        committed["verbs_with_no_corpus_instance"] = serde_json::json!(unwitnessed);
+        eprintln!("O96 op_arguments_file_matches_the_corpus: set aside verb(s) {:?}", d.set_aside_verbs);
+        assert!(derived == committed,
+            "operations/op_arguments.json is not what the corpus derives (the O96 boolean cases and \
+             the verbs only they carry, {:?}, set aside). If an op's arguments or the corpus changed on \
+             purpose, regenerate it (`cargo test generate_op_arguments -- --ignored`) and read the \
+             diff: a key moving from `witnessed` to `inert` means a test stopped exercising it.\n{}",
+            d.set_aside_verbs, d.json);
+    }
+
+    /// The boolean share of `op_arguments_file_matches_the_corpus` (O96
+    /// BOOLEAN). The table is a fold over the WHOLE corpus (a key is witnessed
+    /// if any case witnesses it), so the boolean cases' share is gated by the
+    /// whole derivation equal to the committed file byte for byte, which is
+    /// this arm.
+    #[test]
+    fn op_arguments_file_matches_the_corpus_boolean_subset() {
+        let derived = derive_op_arguments_over(None).json;
         let committed = read_fixture("operations/op_arguments.json");
         assert!(derived == committed,
-            "operations/op_arguments.json is not what the corpus derives. If an op's arguments or the \
-             corpus changed on purpose, regenerate it (`cargo test generate_op_arguments -- --ignored`) \
-             and read the diff: a key moving from `witnessed` to `inert` means a test stopped exercising it.");
+            "operations/op_arguments.json is not what the whole corpus derives:\n{derived}");
     }
 
     /// Regenerates `operations/op_arguments.json` from the corpus.
@@ -3418,14 +3645,26 @@ pub(crate) mod tests {
     #[cfg(feature = "web")]
     #[test]
     fn action_corpus() {
+        action_corpus_run(O96Half::NonBoolean);
+    }
+
+    /// The boolean cases of `action_corpus` (O96 BOOLEAN).
+    #[cfg(feature = "web")]
+    #[test]
+    fn action_corpus_boolean_subset() {
+        action_corpus_run(O96Half::BooleanSubset);
+    }
+
+    #[cfg(feature = "web")]
+    fn action_corpus_run(half: O96Half) {
+        let mut cases: Vec<serde_json::Value> = Vec::new();
         for fixture in ACTION_FIXTURES {
             let json_str = read_fixture(&format!("actions/{}", fixture));
             let tests: serde_json::Value = serde_json::from_str(&json_str)
                 .unwrap_or_else(|e| panic!("action fixture {} is not valid JSON: {}", fixture, e));
-            for tc in tests.as_array().unwrap() {
-                assert_action_test(tc);
-            }
+            cases.extend(tests.as_array().unwrap().iter().cloned());
         }
+        half.run_each("action_corpus", &cases, |tc| tc["name"].as_str().unwrap(), assert_action_test);
     }
 
     #[cfg(feature = "web")]
@@ -4332,11 +4571,23 @@ pub(crate) mod tests {
     #[cfg(feature = "web")]
     #[test]
     fn preservation_invariants() {
+        preservation_invariants_run(O96Half::NonBoolean);
+    }
+
+    /// The boolean vectors of `preservation_invariants` (O96 BOOLEAN).
+    #[cfg(feature = "web")]
+    #[test]
+    fn preservation_invariants_boolean_subset() {
+        preservation_invariants_run(O96Half::BooleanSubset);
+    }
+
+    #[cfg(feature = "web")]
+    fn preservation_invariants_run(half: O96Half) {
         let json_str = read_fixture("preservation/preservation_invariants.json");
         let tests = preservation_vectors(&json_str);
         let mut failures: Vec<String> = Vec::new();
 
-        for tc in &tests {
+        half.run_each("preservation_invariants", &tests, |tc| tc["name"].as_str().expect("a name"), |tc| {
             let name = tc["name"].as_str().expect("a name");
 
             // BEFORE: the setup document, loaded and serialized with no ops.
@@ -4376,7 +4627,7 @@ pub(crate) mod tests {
 
             failures.extend(preservation_pin_report(
                 name, &pinned, preservation_invariants_for(tc, &before, &after)));
-        }
+        });
 
         assert!(
             failures.is_empty(),
@@ -9228,6 +9479,20 @@ pub(crate) mod tests {
     /// every differential gate we own and visible here.
     #[test]
     fn an_operation_on_a_group_equals_the_same_operation_on_its_member() {
+        container_seeded_equivalence(O96Half::NonBoolean);
+    }
+
+    /// The boolean cases of
+    /// `an_operation_on_a_group_equals_the_same_operation_on_its_member` (O96
+    /// BOOLEAN), with the KNOWN rows that are theirs.
+    #[cfg(feature = "web")]
+    #[test]
+    fn an_operation_on_a_group_equals_the_same_operation_on_its_member_boolean_subset() {
+        container_seeded_equivalence(O96Half::BooleanSubset);
+    }
+
+    #[cfg(feature = "web")]
+    fn container_seeded_equivalence(half: O96Half) {
         use crate::geometry::element::{CommonProps, Element, GroupElem};
 
         // Actions whose MEANING changes with a container, so the relation does
@@ -9376,6 +9641,11 @@ pub(crate) mod tests {
         let mut checked = 0usize;
         let mut disagreements: Vec<String> = Vec::new();
         let mut seen_known: Vec<String> = Vec::new();
+        // The population, read from the corpus before any action runs: every
+        // case the seeding reaches, with its setup and its wrapped document.
+        // The O96 predicate splits it by case name.
+        let mut seedable: Vec<(String, String, serde_json::Value, String,
+                               crate::document::document::Document)> = Vec::new();
 
         for fname in ACTION_FIXTURES {
             let raw = read_fixture(&format!("actions/{fname}"));
@@ -9414,42 +9684,57 @@ pub(crate) mod tests {
                     if wrap_at(&mut wrapped_doc, path) { any = true; }
                 }
                 if !any { continue; }
-                let wrapped_svg = document_to_svg(&wrapped_doc);
-
-                let plain = crate::recorder::replay::run_action_case(tc, &svg);
-                let seeded = crate::recorder::replay::run_action_case(tc, &wrapped_svg);
-
-                let mut plain_doc = plain.tabs[plain.active_tab].model.document().clone();
-                let mut seeded_doc = seeded.tabs[seeded.active_tab].model.document().clone();
-                plain_doc.layers = plain_doc.layers.iter().map(unwrap_seeds).collect();
-                seeded_doc.layers = seeded_doc.layers.iter().map(unwrap_seeds).collect();
-
-                checked += 1;
-                let a = document_to_test_json(&plain_doc);
-                let b = document_to_test_json(&seeded_doc);
-                if a != b {
-                    let name = tc["name"].as_str().unwrap_or("<unnamed>");
-                    let key = format!("{fname}::{name}");
-                    if KNOWN.contains(&key.as_str()) {
-                        seen_known.push(key);
-                    } else {
-                        disagreements.push(key);
-                    }
-                }
+                let name = tc["name"].as_str().unwrap_or("<unnamed>").to_string();
+                seedable.push((fname.to_string(), name, tc.clone(), svg, wrapped_doc));
             }
         }
 
+        let mut skipped = 0usize;
+        for (fname, name, tc, svg, wrapped_doc) in &seedable {
+            if !half.takes(name) {
+                skipped += 1;
+                continue;
+            }
+            let wrapped_svg = document_to_svg(wrapped_doc);
+
+            let plain = crate::recorder::replay::run_action_case(tc, svg);
+            let seeded = crate::recorder::replay::run_action_case(tc, &wrapped_svg);
+
+            let mut plain_doc = plain.tabs[plain.active_tab].model.document().clone();
+            let mut seeded_doc = seeded.tabs[seeded.active_tab].model.document().clone();
+            plain_doc.layers = plain_doc.layers.iter().map(unwrap_seeds).collect();
+            seeded_doc.layers = seeded_doc.layers.iter().map(unwrap_seeds).collect();
+
+            checked += 1;
+            let a = document_to_test_json(&plain_doc);
+            let b = document_to_test_json(&seeded_doc);
+            if a != b {
+                let key = format!("{fname}::{name}");
+                if KNOWN.contains(&key.as_str()) {
+                    seen_known.push(key);
+                } else {
+                    disagreements.push(key);
+                }
+            }
+        }
+        half.assert_counts("an_operation_on_a_group_equals_the_same_operation_on_its_member",
+                           seedable.iter().map(|(_, n, ..)| n.as_str()), checked, skipped);
+
         // Anti-vacuity: a walk that seeded nothing proves nothing, and would
-        // read exactly like a clean tree.
-        assert!(checked >= 20,
-                "only {checked} case(s) were container-seeded -- below the floor. \
+        // read exactly like a clean tree. The floor is on what the seeding
+        // REACHED, run or set aside by the O96 predicate; the count check above
+        // holds each half to its share.
+        assert!(checked + skipped >= 20,
+                "only {} case(s) were container-seeded -- below the floor. \
                  A transform that silently applies to nothing reports no \
-                 disagreements, which is indistinguishable from agreement.");
+                 disagreements, which is indistinguishable from agreement.", checked + skipped);
 
         // A KNOWN row that stopped disagreeing is a row that must go -- the
         // same expiry discipline the exemption ledgers carry, so a fix cannot
-        // leave a stale question behind.
+        // leave a stale question behind. Only the rows of the cases this half
+        // ran can be seen (O96 BOOLEAN).
         let vanished: Vec<&str> = KNOWN.iter()
+            .filter(|k| half.takes(k.rsplit("::").next().unwrap_or(k)))
             .filter(|k| !seen_known.iter().any(|s| s == *k))
             .copied()
             .collect();

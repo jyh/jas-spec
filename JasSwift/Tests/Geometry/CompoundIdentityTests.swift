@@ -344,7 +344,7 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
 /// masked nor multiplied — the artwork changes on a verb whose whole job is to
 /// freeze the artwork as it stands. Rust's twin passes the compound's entire
 /// `common` through.
-@Test func expandForwardsEveryFieldTheCompoundCarriesToEveryRing() {
+@Test(.disabled("O96 S3 DRAFT 4 §3: ORACLE-WRONG (T), classed by spec. The fork's Expand honours each operand's transform; this control test pins the transform-blind Expand. Marked control-side by jas.")) func expandForwardsEveryFieldTheCompoundCarriesToEveryRing() {
     let cs = richCompound(.exclude)
     assertCompoundFixtureIsRich(cs)
     let expanded = cs.expand(precision: DEFAULT_PRECISION)
@@ -380,7 +380,7 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
 /// killing a preservable identity is as much a guess as carrying one that is
 /// not (the branch `pathEraseAtRect` and the DIVIDE arm already take, and the
 /// branch Rust's `expand` now takes). `expand` dropped it unconditionally.
-@Test func expandOfASingleRingCompoundKeepsItsIdentity() {
+@Test(.disabled("O96 S3 DRAFT 4 §3: ORACLE-WRONG (T), classed by spec. The fork's Expand honours each operand's transform; this control test pins the transform-blind Expand. Marked control-side by jas.")) func expandOfASingleRingCompoundKeepsItsIdentity() {
     let cs = richCompound(.union)
     assertCompoundFixtureIsRich(cs)
     let expanded = cs.expand(precision: DEFAULT_PRECISION)
@@ -421,7 +421,7 @@ private func bbox(_ points: [(Double, Double)]) -> (Double, Double, Double, Doub
 
 /// The same two arms as DOCUMENT invariants, through the controller — the only
 /// layer at which id UNIQUENESS is even expressible.
-@Test func expandCompoundShapeAtTheDocumentPreservesOrKillsIdentityByArrow() {
+@Test(.disabled("O96 S3 DRAFT 4 §3: ORACLE-WRONG (T), and (X14) its ids, classed by spec. The fork's Expand honours each operand's transform; this control test pins the transform-blind Expand (and the nil ids X14 retired). Marked control-side by jas.")) func expandCompoundShapeAtTheDocumentPreservesOrKillsIdentityByArrow() {
     for (op, wantRings) in [(CompoundOperation.union, 1),
                             (CompoundOperation.exclude, 2)] {
         let cs = Element.live(.compoundShape(richCompound(op)))

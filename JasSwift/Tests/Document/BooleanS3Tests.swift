@@ -1,0 +1,224 @@
+import Testing
+@testable import JasLib
+
+// BOOLEAN S3: the compound shape — Alt/Option-click, Make, Release, Expand,
+// and a compound as an operand. One test per S3 §9 event.
+
+private func compound(_ op: CompoundOperation, _ operands: [Element], fill: Fill? = boolGreen,
+                      id: String? = nil, opacity: Double = 1) -> Element {
+    .live(.compoundShape(CompoundShape(operation: op, operands: operands, name: nil, id: id,
+                                       fill: fill, opacity: opacity)))
+}
+
+private let pRect = bRect(50, 20, 98, 68, boolBlue)
+private let qRect = bRect(74, 20, 122, 68, boolBlue)
+
+/// K: R [0,40]² red, then a compound (wrapper green) over P and Q.
+private func k(_ op: CompoundOperation = .union, fill: Fill? = boolGreen, ids: Bool = false,
+               operands: [Element]? = nil, select: [Int] = [0, 1]) -> Model {
+    let ops = operands ?? (ids ? [bRect(50, 20, 98, 68, boolBlue, id: "p"), bRect(74, 20, 122, 68, boolBlue, id: "q")]
+                               : [pRect, qRect])
+    return bModel([bRect(0, 0, 40, 40, boolRed), compound(op, ops, fill: fill, id: ids ? "cs" : nil)],
+                  select: select)
+}
+
+private func expand(_ m: Model) { Controller(model: m).expandCompoundShape() }
+
+private func asCompound(_ e: Element?) -> CompoundShape? {
+    if case .live(.compoundShape(let cs))? = e { return cs }
+    return nil
+}
+
+// MARK: - X1–X14: Expand, and a compound as an operand
+
+@Test func s3X1ExpandIsOnePolygonInTheWrapperPaint() {
+    let m = k()
+    let r = bKids(m)[0]
+    expand(m)
+    let kids = bKids(m)
+    #expect(kids.count == 2 && kids[0] == r)
+    #expect(bIsPolygon(kids[1]) && bBoxIs(kids[1], 50, 20, 122, 68))
+    #expect(kids[1].fill == boolGreen && kids[1].stroke == nil && kids[1].id == nil)
+    #expect(bSelected(m) == [[0, 1]])
+}
+
+@Test func s3X2X3X5TheOperationAndTheWrapperPaint() {
+    let sf = k(.subtractFront); expand(sf)
+    #expect(bKids(sf).count == 2 && bBoxIs(bKids(sf)[1], 50, 20, 74, 68))
+    let int = k(.intersection); expand(int)
+    #expect(bKids(int).count == 2 && bBoxIs(bKids(int)[1], 74, 20, 98, 68))
+    let bare = k(fill: nil); expand(bare)
+    #expect(bKids(bare)[1].fill == nil && bKids(bare)[1].stroke == nil)
+}
+
+@Test func s3X4X14ExcludeExpandsToOneProductPerPiece() {
+    let m = k(.exclude, ids: true)
+    expand(m)
+    let kids = bKids(m)
+    #expect(kids.count == 3)
+    guard kids.count == 3 else { return }
+    #expect(bIsPolygon(kids[1]) && bIsPolygon(kids[2]))
+    #expect(Set([bBox(kids[1]).0, bBox(kids[2]).0]) == Set([50.0, 98.0]))
+    for p in kids[1...] {
+        #expect(bIsMinted(p.id) && !["cs", "p", "q"].contains(p.id ?? ""))
+        #expect(p.fill == boolGreen)
+    }
+    #expect(kids[1].id != kids[2].id)
+    #expect(bSelected(m) == [[0, 1], [0, 2]])
+}
+
+@Test func s3X6ANestedCompoundIsPartOfTheRegion() {
+    let inner = compound(.intersection, [pRect, qRect])
+    let s = bRect(90, 40, 130, 80, boolBlue)
+    let m = bModel([bRect(0, 0, 40, 40, boolRed), compound(.union, [inner, s], fill: boolBlue)], select: [1])
+    expand(m)
+    let kids = bKids(m)
+    #expect(kids.count == 2 && kids[1].fill == boolBlue)
+    #expect(bCovers(kids[1], 80, 30) && bCovers(kids[1], 120, 75) && !bCovers(kids[1], 60, 30))
+}
+
+@Test func s3X7TwoCompoundsExpandInTheirOwnSlots() {
+    let second = compound(.union, [bRect(140, 20, 160, 40), bRect(150, 20, 170, 40)], fill: boolBlue)
+    let m = bModel([bRect(0, 0, 40, 40, boolRed), compound(.union, [pRect, qRect]), second])
+    expand(m)
+    let kids = bKids(m)
+    #expect(kids.count == 3 && kids[0].fill == boolRed)
+    #expect(kids[1].fill == boolGreen && kids[2].fill == boolBlue)
+    #expect(bSelected(m) == [[0, 1], [0, 2]])
+}
+
+@Test func s3X8AnEmptyCompoundIsDeleted() {
+    let m = k(.intersection, operands: [bRect(50, 20, 70, 68), bRect(100, 20, 122, 68)])
+    expand(m)
+    #expect(bKids(m).count == 1 && m.document.selection.isEmpty)
+}
+
+@Test func s3X9UnionOfARectAndACompound() {
+    let m = bModel([bRect(40, 30, 60, 50, boolRed), compound(.union, [pRect, qRect])])
+    Controller(model: m).applyDestructiveBoolean("union")
+    let kids = bKids(m)
+    #expect(kids.count == 1 && bIsPolygon(kids[0]) && kids[0].fill == boolGreen)
+    #expect(bCovers(kids[0], 45, 35) && bCovers(kids[0], 110, 60))
+}
+
+@Test func s3X10DivideOfARectAndACompound() {
+    let m = bModel([bRect(40, 30, 60, 50, boolRed), compound(.union, [pRect, qRect])])
+    Controller(model: m).applyDestructiveBoolean("divide")
+    let kids = bKids(m)
+    #expect(kids.count == 3)
+    guard kids.count == 3 else { return }
+    #expect(kids[0].fill == boolGreen && bBoxIs(kids[0], 50, 30, 60, 50) && bIsMinted(kids[0].id))
+    #expect(kids[1].fill == boolRed && kids[1].id == nil)
+    #expect(kids[2].fill == boolGreen && bIsMinted(kids[2].id))
+}
+
+@Test func s3X11OnePieceKeepsTheCompoundsId() {
+    let m = k(ids: true)
+    expand(m)
+    #expect(bKids(m)[1].id == "cs")
+}
+
+@Test func s3X12SubtractFrontOfThreeIsTheUnionOfAllButTheFront() {
+    let m = k(.subtractFront, operands: [pRect, bRect(60, 70, 80, 100), qRect])
+    expand(m)
+    let kids = bKids(m)
+    #expect(kids.count == 3)
+    #expect(kids[1...].allSatisfy { bIsPolygon($0) && bIsMinted($0.id) })
+}
+
+@Test func s3X13ExpandSplitsByConnectedPiece() {
+    let m = k(.subtractFront, operands: [bRect(50, 20, 122, 68), bRect(80, 10, 90, 78)])
+    expand(m)
+    let kids = bKids(m)
+    #expect(kids.count == 3)
+    guard kids.count == 3 else { return }
+    #expect(Set([bBox(kids[1]).0, bBox(kids[2]).0]) == Set([50.0, 90.0]))
+}
+
+@Test func s3ExpandOfAPieceWithAHoleIsOneEvenOddPath() {
+    let m = bModel([compound(.subtractFront, [bRect(0, 0, 100, 100), bRect(30, 30, 70, 70)], id: "d")])
+    expand(m)
+    let kids = bKids(m)
+    #expect(kids.count == 1 && bIsEvenOddPath(kids[0], rings: 2) && kids[0].id == "d")
+    #expect(!bCovers(kids[0], 50, 50) && bCovers(kids[0], 10, 10))
+}
+
+// MARK: - Y1–Y10: Alt/Option-click, Make, Release
+
+@Test func s3Y1Y2AltClickMakesACompound() {
+    for op in ["union", "subtract_front", "intersection", "exclude"] {
+        let m = bModel([bRect(0, 0, 100, 100, boolRed, id: "a"), bRect(50, 0, 150, 100, boolBlue, id: "b")])
+        Controller(model: m).applyCompoundCreation(op)
+        let kids = bKids(m)
+        guard let cs = asCompound(kids.first) else { Issue.record("\(op): no compound"); continue }
+        #expect(kids.count == 1)
+        #expect(cs.operation.rawValue == op)
+        #expect(cs.operands.map(\.id) == ["a", "b"])
+        #expect(bIsMinted(cs.id) && cs.fill == boolBlue)
+        #expect(bSelected(m) == [[0, 0]])
+    }
+}
+
+@Test func s3Y3AltClickOnDivideIsNotACompound() {
+    let m = bModel([bRect(0, 0, 100, 100), bRect(50, 0, 150, 100)])
+    let before = m.document
+    Controller(model: m).applyCompoundCreation("divide")
+    #expect(m.document == before)
+}
+
+@Test func s3Y4MakeStandsWhereTheFrontmostStood() {
+    let m = bModel([bRect(0, 0, 100, 100), bRect(300, 0, 310, 10, id: "x"), bRect(50, 0, 150, 100)],
+                   select: [0, 2])
+    Controller(model: m).makeCompoundShape()
+    let kids = bKids(m)
+    #expect(kids.count == 2 && kids[0].id == "x")
+    #expect(asCompound(kids[1])?.operation == .union)
+    #expect(asCompound(kids[1])?.id == nil, "no operand carried an id")
+    #expect(bSelected(m) == [[0, 1]])
+}
+
+@Test func s3Y5ReleaseRestoresTheOperandsInPlace() {
+    let m = k(ids: true, select: [1])
+    Controller(model: m).releaseCompoundShape()
+    let kids = bKids(m)
+    #expect(kids.count == 3 && kids[0].fill == boolRed)
+    #expect(kids[1].id == "p" && kids[2].id == "q" && kids[1].fill == boolBlue)
+    #expect(bSelected(m) == [[0, 1], [0, 2]])
+}
+
+@Test func s3Y6ReleaseKeepsEachOperandsOwnOpacity() {
+    let m = bModel([compound(.union, [bRect(0, 0, 10, 10, opacity: 0.8), bRect(5, 0, 15, 10)], opacity: 0.5)])
+    Controller(model: m).releaseCompoundShape()
+    #expect(bKids(m).map(\.opacity) == [0.8, 1.0])
+}
+
+@Test func s3Y9NonSiblingsMakeNothing() {
+    let doc = Document(layers: [Layer(name: "L", children: [
+        bRect(0, 0, 100, 100), .group(Group(children: [bRect(50, 0, 150, 100)]))])])
+    let m = Model(document: doc.replacing(selection: [.all([0, 0]), .all([0, 1, 0])]))
+    let before = m.document
+    Controller(model: m).applyCompoundCreation("union")
+    #expect(m.document == before)
+}
+
+@Test func s3MakeThenReleaseIsOneUndoStepEach() {
+    let m = bModel([bRect(0, 0, 100, 100), bRect(50, 0, 150, 100)])
+    let before = m.document
+    Controller(model: m).makeCompoundShape()
+    Controller(model: m).releaseCompoundShape()
+    #expect(m.document.layers == before.layers)
+    m.undo()
+    #expect(asCompound(bKids(m).first) != nil)
+    m.undo()
+    #expect(m.document == before)
+}
+
+@Test func s3TheRegionIsDerivedFromTheOperands() {
+    let cs = CompoundShape(operation: .subtractFront,
+                           operands: [bRect(0, 0, 100, 100), bRect(100, 0, 200, 100), bRect(50, 0, 150, 100)],
+                           name: nil)
+    let rings = cs.evaluate(precision: DEFAULT_PRECISION)
+    let e = Element.path(Path(d: booleanRingsToPathCommands(rings), fillRule: .evenodd))
+    #expect(bCovers(e, 25, 50) && bCovers(e, 175, 50) && !bCovers(e, 100, 50))
+    #expect(cs.release() == cs.operands)
+}
