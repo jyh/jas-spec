@@ -213,6 +213,35 @@ private func asCompound(_ e: Element?) -> CompoundShape? {
     #expect(m.document == before)
 }
 
+// MARK: - DRAFT 4: Make's operand kinds, Expand of transformed operands
+
+@Test func s3MakeWrapsALineAndAnOpenPathLikeAnyOtherElement() {
+    let line = Element.line(Line(x1: 0, y1: 0, x2: 100, y2: 100, id: "l"))
+    let open = Element.path(Path(d: [.moveTo(0, 0), .lineTo(50, 0), .lineTo(50, 50)], fill: boolBlue, id: "o",
+                                 fillRule: .nonzero))
+    let rect = bRect(0, 0, 100, 100, id: "r")
+    let m = bModel([line, open, rect])
+    Controller(model: m).makeCompoundShape()
+    let kids = bKids(m)
+    #expect(kids.count == 1)
+    guard let cs = asCompound(kids.first) else { Issue.record("no compound"); return }
+    #expect(cs.operands == [line, open, rect], "every selected element becomes an operand, unchanged")
+    #expect(bIsMinted(cs.id) && bSelected(m) == [[0, 0]])
+}
+
+@Test func s3ExpandMapsEachOperandThroughItsOwnTransform() {
+    // P shifted right by 100 no longer overlaps Q: the union has two pieces.
+    let shifted = bRect(50, 20, 98, 68, boolBlue, transform: .translate(100, 0))
+    let m = bModel([compound(.union, [shifted, qRect], id: "cs")])
+    expand(m)
+    let kids = bKids(m)
+    #expect(kids.count == 2)
+    guard kids.count == 2 else { return }
+    let lefts = Set(kids.map { bBox($0).0 })
+    #expect(lefts == Set([74.0, 150.0]), "P is read at x 150–198, not at its untransformed x 50–98")
+    #expect(kids.allSatisfy { bIsPolygon($0) && bIsMinted($0.id) && $0.id != "cs" })
+}
+
 @Test func s3TheRegionIsDerivedFromTheOperands() {
     let cs = CompoundShape(operation: .subtractFront,
                            operands: [bRect(0, 0, 100, 100), bRect(100, 0, 200, 100), bRect(50, 0, 150, 100)],

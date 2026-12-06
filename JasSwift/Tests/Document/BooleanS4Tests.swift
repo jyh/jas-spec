@@ -104,6 +104,65 @@ private func run(_ m: Model, _ op: String) { Controller(model: m).applyDestructi
     #expect(booleanOperandRegion(empty, precision: DEFAULT_PRECISION).isEmpty)
 }
 
+// MARK: - DRAFT 2: a group SURVIVOR's fields, and a group designating one fragment
+
+/// A group (named "hull", opacity 0.5) of a [0,100]² red (opacity 0.8) and
+/// b [50,150]×[0,100] blue, with the members' names and locks given.
+private func voters(aName: String?, bName: String?, aLocked: Bool, bLocked: Bool) -> Element {
+    .group(Group(children: [
+        .rect(Rect(x: 0, y: 0, width: 100, height: 100, fill: boolRed, opacity: 0.8,
+                   locked: aLocked, name: aName)),
+        .rect(Rect(x: 50, y: 0, width: 100, height: 100, fill: boolBlue,
+                   locked: bLocked, name: bName))],
+                 opacity: 0.5, name: "hull"))
+}
+
+@Test func s4AGroupSurvivorTakesItsFieldsFromItsMembersVote() {
+    // G survives SUBTRACT_FRONT with a cutter in front: its product's name and
+    // lock are what the members vote for, never one leaf's.
+    let cutter = bRect(120, 0, 200, 100, boolGreen)
+    let m = bModel([voters(aName: "keel", bName: nil, aLocked: true, bLocked: false), cutter])
+    run(m, "subtract_front")
+    var k = bKids(m)
+    #expect(k.count == 1)
+    guard k.count == 1 else { return }
+    #expect(k[0].name == "keel", "b has no name, so only a votes")
+    #expect(k[0].isLocked == false, "a and b disagree on the lock: the new element's default")
+    // Paint still from the paint-source leaf, opacity composed (S4 §1).
+    #expect(k[0].fill == boolRed && abs(k[0].opacity - 0.4) < 1e-9)
+    #expect(bBoxIs(k[0], 0, 0, 120, 100))
+
+    let n = bModel([voters(aName: "keel", bName: "mast", aLocked: true, bLocked: true), cutter])
+    run(n, "subtract_front")
+    k = bKids(n)
+    #expect(k.count == 1 && k[0].name == nil, "the members disagree; the group's own name never rides")
+    #expect(k.first?.isLocked == true, "every member is locked")
+}
+
+@Test func s4AGroupDesignatingOneFragmentFollowsMintWhereCarried() {
+    // G (a group of one rect x 0–150) behind c (x 100–200): G designates
+    // exactly one fragment, x 0–100; c designates two.
+    func fixture(ids: Bool) -> Model {
+        bModel([.group(Group(children: [bRect(0, 0, 150, 100, boolRed, id: ids ? "a" : nil)],
+                             id: ids ? "g" : nil)),
+                c(ids: ids)])
+    }
+    let plain = fixture(ids: false)
+    run(plain, "divide")
+    var k = bKids(plain)
+    #expect(k.count == 3)
+    guard k.count == 3 else { return }
+    #expect(bBoxIs(k[1], 0, 0, 100, 100) && k[1].fill == boolRed && k[1].id == nil)
+    #expect(bIsMinted(k[0].id) && bIsMinted(k[2].id), "c designates two: ALWAYS-MINT")
+
+    let withIds = fixture(ids: true)
+    run(withIds, "divide")
+    k = bKids(withIds)
+    #expect(k.count == 3)
+    guard k.count == 3 else { return }
+    #expect(bIsMinted(k[1].id) && !["g", "a"].contains(k[1].id ?? ""))
+}
+
 @Test func s4AGroupedSurvivorMatchesTheBareLeaf() {
     // The container-seeded relation, for a survivor: op(group[leaf]) == op(leaf).
     let plain = bModel([bRect(0, 0, 100, 100, boolRed), bRect(50, 0, 150, 100, boolBlue)])

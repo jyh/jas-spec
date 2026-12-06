@@ -472,6 +472,56 @@ private func ft(ids: Bool = false) -> Model {
     #expect(bBoxIs(k[0], 0, 0, 25, 100) && bBoxIs(k[1], 25, 0, 50, 100) && bBoxIs(k[2], 50, 0, 150, 100))
 }
 
+// MARK: - E56–E57 (DRAFT 5): DIVIDE's placement when the operands are not contiguous
+
+/// E17's three fragments, in E17's sequence, starting at `at`.
+private func expectE17Fragments(_ k: [Element], at i: Int) {
+    #expect(k[i...].prefix(3).allSatisfy(bIsPolygon))
+    #expect(bBoxIs(k[i], 50, 0, 100, 100) && bIsMinted(k[i].id))
+    #expect(bBoxIs(k[i + 1], 0, 0, 50, 100) && k[i + 1].id == nil)
+    #expect(bBoxIs(k[i + 2], 100, 0, 150, 100) && bIsMinted(k[i + 2].id))
+}
+
+@Test func s1E56DivideWithABystanderInFront() {
+    let m = bModel([bRect(0, 0, 100, 100), bRect(50, 0, 150, 100), bRect(300, 0, 350, 50, id: "d")],
+                   select: [0, 1])
+    let d = bKids(m)[2]
+    run(m, "divide")
+    let k = bKids(m)
+    #expect(k.count == 4)
+    guard k.count == 4 else { return }
+    expectE17Fragments(k, at: 0)
+    #expect(k[3] == d)
+    #expect(bSelected(m) == [[0, 0], [0, 1], [0, 2]])
+}
+
+@Test func s1E57DivideWithABystanderBetweenStandsWhereTheBackmostStood() {
+    let m = bModel([bRect(0, 0, 100, 100), bRect(300, 0, 350, 50, id: "d"), bRect(50, 0, 150, 100)],
+                   select: [0, 2])
+    let d = bKids(m)[1]
+    run(m, "divide")
+    let k = bKids(m)
+    #expect(k.count == 4)
+    guard k.count == 4 else { return }
+    expectE17Fragments(k, at: 0)
+    #expect(k[3] == d, "the bystander keeps its own order and stands in front of the fragments")
+    #expect(bSelected(m) == [[0, 0], [0, 1], [0, 2]])
+}
+
+// MARK: - §4 (DRAFT 5): FRESH's two id-key rules
+
+@Test func s1FreshIdKeyRules() {
+    // MINT-WHERE-CARRIED: a UNION result carries an id key only when an operand did.
+    let plain = f2(); run(plain, "union")
+    #expect(bKids(plain).first?.id == nil)
+    let one = bModel([bRect(0, 0, 100, 100, id: "a"), bRect(50, 0, 150, 100)]); run(one, "union")
+    #expect(bIsMinted(bKids(one).first?.id) && bKids(one).first?.id != "a")
+    // ALWAYS-MINT: B designates two DIVIDE fragments; each is minted though no operand had an id.
+    let div = f2(); run(div, "divide")
+    let k = bKids(div)
+    #expect(k.count == 3 && bIsMinted(k[0].id) && bIsMinted(k[2].id) && k[0].id != k[2].id)
+}
+
 @Test func s1AnEllipseOperandIsFlattenedWithinPrecision() {
     // E14 (FX, reduced): a rect and an ellipse; the union's boundary lies within
     // Precision of the true curve.

@@ -71,10 +71,12 @@ private func booleanApplyPaint(_ c: inout BooleanCommon, source: Element, operan
     }
 }
 
-/// The fields a product keeps from ONE operand: a survivor's (S1 §4: every
-/// field kept) and a DIVIDE fragment's (copied from its designated operand).
-/// A group answers through its paint-source leaf (S4 §1, §3), with the
-/// composed opacity; its own name never rides.
+/// The fields a product keeps from ONE operand: a leaf survivor's (S1 §4:
+/// every field kept) and a DIVIDE fragment's (copied from its designated
+/// operand). For a fragment designated by a group, the group answers through
+/// its paint-source leaf (S4 §1, §3, A29), with the composed opacity; its own
+/// name never rides. (A group SURVIVOR is voted by its members instead:
+/// ``booleanMergedCommon``, S4 §3 DRAFT 2.)
 private func booleanOwnCommon(_ operand: Element) -> BooleanCommon {
     let src = booleanPaintSource(operand)
     var c = BooleanCommon()
@@ -2056,9 +2058,17 @@ public class Controller {
             return false
         }
         func survivor(_ k: Int, _ region: BoolPolygonSet) -> BooleanPlannedProduct {
-            BooleanPlannedProduct(slot: k, region: region, common: booleanOwnCommon(operands[k]),
-                                  idPolicy: .keep(operands[k].id),
-                                  continuesPath: continuesPath(operands[k]))
+            let e = operands[k]
+            // A leaf survivor keeps every field. A GROUP survivor takes the
+            // fields its MEMBERS vote for, never one leaf's (S4 §3, DRAFT 2);
+            // its paint is still S4 §1's. Its id: the group's own (S4 leaves
+            // it open; see SYNTH-NOTES.md).
+            let common = booleanIsContainer(e)
+                ? booleanMergedCommon(booleanOperandLeaves(e), front: booleanPaintSource(e),
+                                      frontOperand: e)
+                : booleanOwnCommon(e)
+            return BooleanPlannedProduct(slot: k, region: region, common: common,
+                                         idPolicy: .keep(e.id), continuesPath: continuesPath(e))
         }
         func fresh(_ members: [Int], _ region: BoolPolygonSet) -> BooleanPlannedProduct {
             let front = operands[members[members.count - 1]]
@@ -2169,15 +2179,17 @@ public class Controller {
                 let d = operands[f.designated]
                 let policy: BooleanIdPolicy
                 if designates[f.designated]! >= 2 {
-                    policy = .mint
+                    policy = .mint  // ALWAYS-MINT (S1 §4, the cardinality law)
                 } else if booleanIsContainer(d) {
-                    // S4 §3: a group's own id never rides (see SYNTH-NOTES.md).
+                    // S4 §3: a group's own id never rides; MINT-WHERE-CARRIED.
                     policy = booleanCarriesId(d) ? .mint : .keep(nil)
                 } else {
                     policy = .keep(d.id)
                 }
+                // Every fragment stands, in the incremental-split sequence,
+                // where the BACKMOST operand stood (S1 §5, DRAFT 5; E56, E57).
                 planned.append(BooleanPlannedProduct(
-                    slot: n - 1, region: f.region, common: booleanOwnCommon(d),
+                    slot: 0, region: f.region, common: booleanOwnCommon(d),
                     idPolicy: policy, continuesPath: continuesPath(d)))
             }
         }
