@@ -1471,3 +1471,179 @@ fn s5_a_compound_reads_its_operands_transforms() {
     };
     assert!(same_region(&cs.evaluate(0.0283), &bar_ps(50.0, 200.0), 1e-6));
 }
+
+// ===========================================================================
+// Second pass: the rules S1 DRAFT 5, S3 DRAFT 4 and S4 DRAFT 2 changed
+// ===========================================================================
+
+/// The bystander D [300,350]×[0,50], not selected.
+fn d() -> Element { with_id(rect(300.0, 0.0, 350.0, 50.0, white()), "d") }
+
+/// E17's three fragments, back to front: x 50–100, 0–50, 100–150.
+#[track_caller]
+fn assert_e17(k: &[Rc<Element>]) {
+    for e in k { assert_eq!(kind(e), "polygon"); }
+    assert_region(&k[0], &bar_ps(50.0, 100.0));
+    assert_region(&k[1], &bar_ps(0.0, 50.0));
+    assert_region(&k[2], &bar_ps(100.0, 150.0));
+}
+
+#[test]
+fn s1_e56_divide_with_a_bystander_in_front() {
+    let mut m = model_with(vec![bar(0.0, 100.0), bar(50.0, 150.0), d()], &[0, 1]);
+    run(&mut m, "divide");
+    let k = kids(&m);
+    assert_eq!(k.len(), 4);
+    assert_e17(&k[..3]);
+    assert_eq!(*k[3], d(), "D unchanged, in front of the fragments");
+    assert_eq!(sel(&m), top(3), "exactly the fragments selected");
+}
+
+#[test]
+fn s1_e57_divide_with_a_bystander_between_lands_at_the_backmost_slot() {
+    let mut m = model_with(vec![bar(0.0, 100.0), d(), bar(50.0, 150.0)], &[0, 2]);
+    run(&mut m, "divide");
+    let k = kids(&m);
+    assert_eq!(k.len(), 4);
+    assert_e17(&k[..3]);
+    assert_eq!(*k[3], d(), "D keeps its order and stands in front of the fragments");
+    assert_eq!(sel(&m), top(3), "exactly the fragments selected");
+}
+
+#[test]
+fn s1_always_mint_a_split_operand_mints_even_when_no_operand_carried_an_id() {
+    // ALWAYS-MINT (S1 §4): B designates two fragments in E17, so each is
+    // minted although no operand carried an id; A designates one and keeps
+    // its lack of one. MINT-WHERE-CARRIED: E26's result carries no id.
+    let mut m = all_selected(vec![bar(0.0, 100.0), bar(50.0, 150.0)]);
+    run(&mut m, "divide");
+    let k = kids(&m);
+    assert!(id(&k[0]).is_some() && id(&k[2]).is_some() && id(&k[0]) != id(&k[2]));
+    assert_eq!(id(&k[1]), None);
+    let mut m = all_selected(vec![bar(0.0, 100.0), bar(50.0, 150.0)]);
+    run(&mut m, "union");
+    assert_eq!(id(&kids(&m)[0]), None);
+}
+
+#[test]
+fn s3_make_takes_every_selected_element_a_line_and_an_open_path_included() {
+    let line = Element::Line(LineElem {
+        x1: 0.0, y1: 120.0, x2: 100.0, y2: 120.0,
+        stroke: Some(Stroke::new(Color::BLACK, 1.0)), width_points: vec![],
+        common: CommonProps::default(), stroke_gradient: None,
+    });
+    let open = path(vec![
+        PathCommand::MoveTo { x: 0.0, y: 150.0 },
+        PathCommand::LineTo { x: 50.0, y: 150.0 },
+        PathCommand::LineTo { x: 50.0, y: 200.0 },
+    ], FillRule::NonZero, None);
+    let a = bar(0.0, 100.0);
+    let mut m = all_selected(vec![a.clone(), line.clone(), open.clone()]);
+    Controller::make_compound_shape(&mut m);
+    let k = kids(&m);
+    assert_eq!(k.len(), 1);
+    let Element::Live(LiveVariant::CompoundShape(cs)) = k[0].as_ref() else { panic!("compound") };
+    assert_eq!(cs.operands.len(), 3, "every selected element is an operand");
+    assert_eq!(*cs.operands[0], a);
+    assert_eq!(*cs.operands[1], line);
+    assert_eq!(*cs.operands[2], open);
+    assert_eq!(sel(&m), top(1));
+
+    // Two selected elements, one a line: still a compound of two.
+    let line2 = match line { Element::Line(mut l) => { l.y1 = 50.0; l.y2 = 50.0; Element::Line(l) } _ => unreachable!() };
+    let mut m = all_selected(vec![bar(0.0, 100.0), line2]);
+    Controller::make_compound_shape(&mut m);
+    let k = kids(&m);
+    assert_eq!(k.len(), 1);
+    assert_eq!(kind(&k[0]), "compound");
+}
+
+#[test]
+fn s3_expand_reads_each_operands_transform() {
+    let f = vec![
+        rect(0.0, 0.0, 40.0, 40.0, red()),
+        compound(CompoundOperation::Union, vec![
+            with_transform(rect(0.0, 20.0, 48.0, 68.0, blue()), tr(50.0)),
+            rect(74.0, 20.0, 122.0, 68.0, blue())], green()),
+    ];
+    let mut m = model_with(f, &[1]);
+    expand(&mut m);
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_eq!(kind(&k[1]), "polygon");
+    assert_region(&k[1], &rps(50.0, 20.0, 122.0, 68.0));
+}
+
+/// A group G1 of one rect a [50,150]×[0,100] red, in front of c [0,200]
+/// green: G1 designates exactly one DIVIDE fragment (x 50–150).
+fn divide_single(a: Element, gid: Option<&str>) -> Model {
+    let mut g1 = group(vec![a]);
+    if let Some(i) = gid { g1 = with_id(g1, i); }
+    all_selected(vec![with_id(rect(0.0, 0.0, 200.0, 100.0, green()), "c"), g1])
+}
+
+#[test]
+fn s4_a_group_designating_one_fragment_is_mint_where_carried() {
+    // A member carries an id: the fragment is minted, never the member's.
+    let a = with_name(with_id(rect(50.0, 0.0, 150.0, 100.0, red()), "a"), "keel");
+    let mut m = divide_single(a, None);
+    run(&mut m, "divide");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_region(&k[0], &bar_ps(50.0, 150.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"));
+    let i = id(&k[0]);
+    assert!(i.is_some() && i != Some("a") && i != Some("c"), "minted: {i:?}");
+    assert_eq!(k[0].common().name.as_deref(), Some("keel"), "fields from the paint-source leaf");
+    assert_eq!(id(&k[1]), Some("c"), "c designates one fragment and keeps its id");
+    assert_eq!(ring_count(&k[1]), 2);
+
+    // Only the group carries an id: minted, never the group's.
+    let mut m = divide_single(rect(50.0, 0.0, 150.0, 100.0, red()), Some("g"));
+    run(&mut m, "divide");
+    let i = id(&kids(&m)[0]).map(str::to_owned);
+    assert!(i.is_some() && i.as_deref() != Some("g") && i.as_deref() != Some("c"));
+
+    // Nothing in the group carries an id: no id key (c's does not count).
+    let mut m = divide_single(rect(50.0, 0.0, 150.0, 100.0, red()), None);
+    run(&mut m, "divide");
+    assert_eq!(id(&kids(&m)[0]), None);
+}
+
+#[test]
+fn s4_a_surviving_group_takes_the_fields_its_members_vote_for() {
+    let cutter = || rect(100.0, 0.0, 200.0, 100.0, green());
+    // Members with different names: no name (the paint-source leaf's would be "keel").
+    let gs = group(vec![
+        with_name(rect(0.0, 0.0, 100.0, 100.0, red()), "keel"),
+        with_name(rect(50.0, 0.0, 150.0, 100.0, blue()), "hull")]);
+    let mut m = all_selected(vec![gs, cutter()]);
+    run(&mut m, "subtract_front");
+    let k = kids(&m);
+    assert_eq!(k.len(), 1);
+    assert_region(&k[0], &bar_ps(0.0, 100.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"), "paint stays the paint-source leaf's");
+    assert_eq!(k[0].common().name, None);
+
+    // Only the second member asserts a name: it is carried.
+    let gs = with_name(group(vec![
+        rect(0.0, 0.0, 100.0, 100.0, red()),
+        with_name(rect(50.0, 0.0, 150.0, 100.0, blue()), "hull")]), "outer");
+    let mut m = all_selected(vec![gs, cutter()]);
+    run(&mut m, "trim");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_eq!(k[0].common().name.as_deref(), Some("hull"));
+
+    // Members disagree on lock: the default (unlocked); opacity still composes.
+    let mut locked = rect(50.0, 0.0, 150.0, 100.0, blue());
+    locked.common_mut().locked = true;
+    let gs = with_opacity(group(vec![with_opacity(rect(0.0, 0.0, 100.0, 100.0, red()), 0.8), locked]), 0.5);
+    let mut m = all_selected(vec![gs, cutter()]);
+    run(&mut m, "crop");
+    let k = kids(&m);
+    assert_eq!(k.len(), 1);
+    assert_region(&k[0], &bar_ps(100.0, 150.0));
+    assert!(!k[0].common().locked);
+    assert!((k[0].opacity() - 0.4).abs() < 1e-9);
+}

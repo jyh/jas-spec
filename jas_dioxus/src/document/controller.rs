@@ -316,13 +316,30 @@ impl BoolTemplate {
     }
 }
 
-/// The template that continues an operand's identity and fields (a survivor,
-/// or a fragment it alone designates).
+/// The template of a SURVIVOR: it continues its operand's identity and
+/// fields. A group survivor (S4 §3, DRAFT 2) takes the fields its members
+/// vote for (S1 §4's agreement rule, `merged_common`), with S4 §1's paint
+/// and composed opacity. Its id is outside S4: it keeps the paint-source
+/// leaf's id (or lack of one), as before DRAFT 2.
 fn continuing_template(elem: &Rc<Element>) -> BoolTemplate {
     match elem.as_ref() {
         Element::Path(p) => BoolTemplate::Path(p.clone()),
-        e if e.is_group_or_layer() => BoolTemplate::Fresh { paint: paint_of(e), common: source_common(elem) },
+        e if e.is_group_or_layer() => {
+            let mut common = merged_common(std::slice::from_ref(elem), elem);
+            common.id = source_common(elem).id;
+            BoolTemplate::Fresh { paint: paint_of(e), common }
+        }
         e => BoolTemplate::Fresh { paint: paint_of(e), common: e.common().clone() },
+    }
+}
+
+/// The template of a DIVIDE fragment: copied from its designated operand
+/// (S1 §4). A group hands its paint-source leaf's fields (S4 §3, A29); the
+/// caller decides the id key.
+fn designated_template(elem: &Rc<Element>) -> BoolTemplate {
+    match elem.as_ref() {
+        e if e.is_group_or_layer() => BoolTemplate::Fresh { paint: paint_of(e), common: source_common(elem) },
+        _ => continuing_template(elem),
     }
 }
 
@@ -382,9 +399,11 @@ fn regions_touch(a: &crate::algorithms::boolean::PolygonSet, b: &crate::algorith
 }
 
 /// The selected operands of a boolean or Make: two or more siblings of one
-/// Group or Layer, of kinds that cover a region. `None` is a no-op (S1 O-2:
-/// different parents change nothing).
-fn sibling_operands(doc: &Document) -> Option<(ElementPath, Vec<usize>, Vec<Rc<Element>>)> {
+/// Group or Layer. A destructive operation (`every_kind` false) takes only
+/// kinds that cover a region; Make (`every_kind` true, S3 §2 DRAFT 4) takes
+/// every selected element. `None` is a no-op (S1 O-2: different parents
+/// change nothing).
+fn sibling_operands(doc: &Document, every_kind: bool) -> Option<(ElementPath, Vec<usize>, Vec<Rc<Element>>)> {
     use crate::geometry::live::LiveVariant;
     let mut paths: Vec<ElementPath> = doc.selection.iter().map(|es| es.path.clone()).collect();
     paths.sort();
@@ -402,7 +421,7 @@ fn sibling_operands(doc: &Document) -> Option<(ElementPath, Vec<usize>, Vec<Rc<E
     for p in &paths {
         let i = *p.last().expect("non-empty path");
         let e = kids.get(i)?;
-        let eligible = matches!(
+        let eligible = every_kind || matches!(
             e.as_ref(),
             Element::Rect(_) | Element::Ellipse(_) | Element::Polygon(_) | Element::Polyline(_)
                 | Element::Path(_) | Element::Group(_) | Element::Live(LiveVariant::CompoundShape(_))
@@ -2138,7 +2157,7 @@ impl Controller {
         use crate::geometry::element::CommonProps;
         use crate::geometry::live::{CompoundShape, LiveVariant};
         let doc = model.document();
-        let Some((parent, slots, elems)) = sibling_operands(doc) else { return };
+        let Some((parent, slots, elems)) = sibling_operands(doc, true) else { return };
         let front = elems.last().expect("two or more operands").clone();
         let paint = paint_of(&front);
         let sc = source_common(&front);
@@ -2381,7 +2400,7 @@ impl Controller {
             return;
         }
         let doc = model.document();
-        let Some((parent, slots, elems)) = sibling_operands(doc) else { return };
+        let Some((parent, slots, elems)) = sibling_operands(doc, false) else { return };
         let precision = if options.precision.is_finite() {
             options.precision.clamp(0.001, 100.0)
         } else {
@@ -2530,20 +2549,31 @@ impl Controller {
                     let painted: Vec<bool> = elems.iter().map(|e| paint_of(e).has_paint()).collect();
                     frags.retain(|(_, d)| painted[*d]);
                 }
-                // The cardinality law: an operand designating ONE fragment
-                // hands it its identity (or its lack of one); designating
-                // two or more, each is minted.
+                // The cardinality law (S1 §4): a leaf operand designating ONE
+                // fragment hands it its identity (or its lack of one);
+                // designating two or more, each is ALWAYS-MINT. A group
+                // designating one: MINT-WHERE-CARRIED over the group and its
+                // members (S4 §3, DRAFT 2); its own id never rides.
                 let mut designations = vec![0usize; n];
                 for (_, d) in &frags {
                     designations[*d] += 1;
                 }
+                // Non-contiguous operands: the fragments stand together at
+                // the BACKMOST operand's slot (S1 §5, DRAFT 5; E56, E57).
+                let back_slot = slots[0];
                 for (rings, d) in frags {
-                    let mut template = continuing_template(&elems[d]);
-                    let split = designations[d] > 1;
-                    if split {
+                    let mut template = designated_template(&elems[d]);
+                    let mint = if designations[d] > 1 {
+                        true
+                    } else if elems[d].is_group_or_layer() {
+                        subtree_has_id(&elems[d])
+                    } else {
+                        false
+                    };
+                    if mint {
                         template.common_mut().id = None;
                     }
-                    products.push(BoolProduct { slot: front_slot, rings, template, mint: split });
+                    products.push(BoolProduct { slot: back_slot, rings, template, mint });
                 }
             }
             _ => return,
