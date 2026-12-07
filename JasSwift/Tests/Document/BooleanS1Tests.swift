@@ -508,6 +508,118 @@ private func expectE17Fragments(_ k: [Element], at i: Int) {
     #expect(bSelected(m) == [[0, 0], [0, 1], [0, 2]])
 }
 
+// MARK: - E58–E66 (DRAFT 6): every product stands where the BACKMOST operand stood
+// when the operands are not contiguous, with the elements between them in front.
+
+private let boolYellow = Fill(color: Color(r: 1, g: 1, b: 0))
+
+/// F2pb: A x 0–100 blue; D [300,350]×[0,50] green, not selected; B x 50–150 red.
+private func f2pb() -> Model {
+    bModel([bRect(0, 0, 100, 100, boolBlue, id: "a"), bRect(300, 0, 350, 50, boolGreen, id: "d"),
+            bRect(50, 0, 150, 100, boolRed, id: "b")], select: [0, 2])
+}
+/// F3pb: F2pb, then C [75,125]×[25,75] yellow in front of B.
+private func f3pb() -> Model {
+    bModel([bRect(0, 0, 100, 100, boolBlue, id: "a"), bRect(300, 0, 350, 50, boolGreen, id: "d"),
+            bRect(50, 0, 150, 100, boolRed, id: "b"), bRect(75, 25, 125, 75, boolYellow, id: "c")],
+           select: [0, 2, 3])
+}
+
+/// Runs `op` on `m`, then checks: `count` products first, then D unchanged in
+/// front of them, and exactly the products selected. Returns the products.
+private func runBetween(_ m: Model, _ op: String, products count: Int) -> [Element] {
+    let d = bKids(m)[1]
+    run(m, op)
+    let k = bKids(m)
+    #expect(k.count == count + 1, "\(op)")
+    guard k.count == count + 1 else { return [] }
+    #expect(k[count] == d, "\(op): the bystander stands in front of the products, unchanged")
+    #expect(bSelected(m) == (0..<count).map { [0, $0] }, "\(op)")
+    return Array(k[0..<count])
+}
+
+@Test func s1E58UnionOfNonContiguousOperandsStandsWhereTheBackmostStood() {
+    let p = runBetween(f2pb(), "union", products: 1)
+    guard p.count == 1 else { return }
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 0, 0, 150, 100) && p[0].fill == boolRed)
+    #expect(bIsMinted(p[0].id) && p[0].id != "a" && p[0].id != "b")
+}
+
+@Test func s1E59IntersectionOfNonContiguousOperands() {
+    let p = runBetween(f2pb(), "intersection", products: 1)
+    guard p.count == 1 else { return }
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 50, 0, 100, 100) && p[0].fill == boolRed)
+    #expect(bIsMinted(p[0].id))
+}
+
+@Test func s1E60ExcludeOfNonContiguousOperands() {
+    let p = runBetween(f2pb(), "exclude", products: 1)
+    guard p.count == 1 else { return }
+    #expect(bIsEvenOddPath(p[0], rings: 2) && p[0].fill == boolRed && bIsMinted(p[0].id))
+    #expect(bCovers(p[0], 25, 50) && !bCovers(p[0], 75, 50) && bCovers(p[0], 125, 50))
+}
+
+@Test func s1E61SubtractBackOfNonContiguousOperands() {
+    let p = runBetween(f2pb(), "subtract_back", products: 1)
+    guard p.count == 1 else { return }
+    #expect(bIsPolygon(p[0]) && p[0].id == "b" && bBoxIs(p[0], 100, 0, 150, 100) && p[0].fill == boolRed)
+}
+
+@Test func s1E62TrimOfNonContiguousOperandsKeepsTheirOrder() {
+    let p = runBetween(f2pb(), "trim", products: 2)
+    guard p.count == 2 else { return }
+    #expect(p.map(\.id) == ["a", "b"])
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 0, 0, 50, 100) && p[0].fill == boolBlue)
+    #expect(bIsPolygon(p[1]) && bBoxIs(p[1], 50, 0, 150, 100) && p[1].fill == boolRed)
+}
+
+@Test func s1E63MergeOfNonContiguousUnmatchedOperandsIsAsTrim() {
+    let p = runBetween(f2pb(), "merge", products: 2)
+    guard p.count == 2 else { return }
+    #expect(p.map(\.id) == ["a", "b"])
+    #expect(bBoxIs(p[0], 0, 0, 50, 100) && p[0].fill == boolBlue)
+    #expect(bBoxIs(p[1], 50, 0, 150, 100) && p[1].fill == boolRed)
+}
+
+@Test func s1E64SubtractFrontOfNonContiguousOperands() {
+    let p = runBetween(f3pb(), "subtract_front", products: 2)
+    guard p.count == 2 else { return }
+    #expect(p.map(\.id) == ["a", "b"])
+    #expect(bIsPolygon(p[0]) && p[0].fill == boolBlue && bBoxIs(p[0], 0, 0, 100, 100))
+    #expect(bCovers(p[0], 50, 50) && !bCovers(p[0], 90, 50))
+    #expect(bIsEvenOddPath(p[1], rings: 2) && p[1].fill == boolRed && bBoxIs(p[1], 50, 0, 150, 100))
+    #expect(bCovers(p[1], 60, 50) && !bCovers(p[1], 100, 50) && bCovers(p[1], 140, 50))
+}
+
+@Test func s1E65CropOfNonContiguousOperands() {
+    let p = runBetween(f3pb(), "crop", products: 2)
+    guard p.count == 2 else { return }
+    #expect(p.map(\.id) == ["a", "b"])
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 75, 25, 100, 75) && p[0].fill == boolBlue)
+    #expect(bIsPolygon(p[1]) && bBoxIs(p[1], 75, 25, 125, 75) && p[1].fill == boolRed)
+}
+
+@Test func s1E66TrimOfThreeNonContiguousOperands() {
+    let p = runBetween(f3pb(), "trim", products: 3)
+    guard p.count == 3 else { return }
+    #expect(p.map(\.id) == ["a", "b", "c"])
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 0, 0, 50, 100) && p[0].fill == boolBlue)
+    #expect(bIsEvenOddPath(p[1], rings: 2) && p[1].fill == boolRed && !bCovers(p[1], 100, 50))
+    #expect(bIsPolygon(p[2]) && bBoxIs(p[2], 75, 25, 125, 75) && p[2].fill == boolYellow)
+}
+
+@Test func s1ContiguousOperandsStillPlaceByTheContiguousRule() {
+    // A bystander BEHIND contiguous operands does not make them non-contiguous:
+    // the UNION result still stands where the frontmost stood (S1 §5).
+    let m = bModel([bRect(300, 0, 350, 50, id: "d"), bRect(0, 0, 100, 100), bRect(50, 0, 150, 100)],
+                   select: [1, 2])
+    let d = bKids(m)[0]
+    run(m, "union")
+    let k = bKids(m)
+    #expect(k.count == 2 && k[0] == d && bBoxIs(k[1], 0, 0, 150, 100))
+    #expect(bSelected(m) == [[0, 1]])
+}
+
 // MARK: - §4 (DRAFT 5): FRESH's two id-key rules
 
 @Test func s1FreshIdKeyRules() {

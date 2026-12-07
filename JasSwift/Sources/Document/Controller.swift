@@ -2198,6 +2198,14 @@ public class Controller {
         planned = planned.enumerated()
             .sorted { ($0.element.slot, $0.offset) < ($1.element.slot, $1.offset) }
             .map(\.element)
+        // Operands that are not contiguous in their parent (S1 §5, DRAFT 6;
+        // E58–E66; S4 §4, a group counting as one operand): EVERY product
+        // stands where the backmost operand stood, together, in the order the
+        // contiguous rule gives them; the elements between stand in front.
+        let contiguous = zip(indices, indices.dropFirst()).allSatisfy { $1 == $0 + 1 }
+        if !contiguous {
+            for i in planned.indices { planned[i].slot = 0 }
+        }
         let mintCount = planned.filter { if case .mint = $0.idPolicy { return true }; return false }.count
         var minted: [String] = []
         if mintCount > 0 {

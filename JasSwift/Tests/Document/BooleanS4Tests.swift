@@ -163,6 +163,38 @@ private func voters(aName: String?, bName: String?, aLocked: Bool, bLocked: Bool
     #expect(bIsMinted(k[1].id) && !["g", "a"].contains(k[1].id ?? ""))
 }
 
+// MARK: - DRAFT 3 (§4): placement with a group counted as one operand
+
+@Test func s4NonContiguousOperandsWithAGroupStandWhereTheBackmostStood() {
+    // c, then a bystander D, then G (frontmost): the UNION result stands where
+    // c stood, with D in front of it.
+    let d = bRect(300, 0, 350, 50, yellow, id: "d")
+    let m = bModel([c(), d, g()], select: [0, 2])
+    run(m, "union")
+    var k = bKids(m)
+    #expect(k.count == 2)
+    guard k.count == 2 else { return }
+    #expect(bIsPolygon(k[0]) && bBoxIs(k[0], 0, 0, 200, 100) && k[0].fill == boolRed)
+    #expect(k[1] == d)
+    #expect(bSelected(m) == [[0, 0]])
+
+    // G (backmost), D, then a cutter: G's survivor stands where G stood, D in front.
+    let n = bModel([g(), d, bRect(120, 0, 200, 100, boolGreen)], select: [0, 2])
+    run(n, "subtract_front")
+    k = bKids(n)
+    #expect(k.count == 2)
+    guard k.count == 2 else { return }
+    #expect(bBoxIs(k[0], 0, 0, 120, 100) && k[0].fill == boolRed && k[1] == d)
+    #expect(bSelected(n) == [[0, 0]])
+
+    // Contiguous with a group: the TRIM survivors stand where their operands stood.
+    let t = bModel([d, c(), g()], select: [1, 2])
+    run(t, "trim")
+    k = bKids(t)
+    #expect(k.count == 3 && k[0] == d)
+    #expect(bSelected(t) == [[0, 1], [0, 2]])
+}
+
 @Test func s4AGroupedSurvivorMatchesTheBareLeaf() {
     // The container-seeded relation, for a survivor: op(group[leaf]) == op(leaf).
     let plain = bModel([bRect(0, 0, 100, 100, boolRed), bRect(50, 0, 150, 100, boolBlue)])
