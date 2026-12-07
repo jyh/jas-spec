@@ -2381,6 +2381,10 @@ impl Controller {
     ///   designated (frontmost covering) operand's paint and fields, under
     ///   the cardinality law.
     ///
+    /// Slots are those of contiguous operands; when the operands are not
+    /// contiguous every product stands at the backmost operand's slot, in the
+    /// same order (S1 §5, DRAFT 6).
+    ///
     /// Products with an empty region are not made. The products alone are
     /// selected; one undo step. An unknown operation, fewer than two eligible
     /// sibling operands, or operands under different parents: no-op.
@@ -2581,6 +2585,17 @@ impl Controller {
 
         // Build, in final document order (by slot, then creation order).
         products.sort_by_key(|p| p.slot);
+        // Non-contiguous operands (S1 §5, DRAFT 6; S4 §4, DRAFT 3): every
+        // product stands where the BACKMOST operand stood, together, in the
+        // order the contiguous rule gives them (the stable sort above). An
+        // element between the operands then stands in front of them. For
+        // contiguous operands this changes nothing.
+        let contiguous = slots.windows(2).all(|w| w[1] == w[0] + 1);
+        if !contiguous {
+            for p in products.iter_mut() {
+                p.slot = slots[0];
+            }
+        }
         let mut built: Vec<(usize, Element, bool)> = Vec::new();
         for p in products {
             if let Some(e) = build_product(&p.rings, p.template, collapse) {

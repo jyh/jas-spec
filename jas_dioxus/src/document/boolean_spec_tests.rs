@@ -1647,3 +1647,227 @@ fn s4_a_surviving_group_takes_the_fields_its_members_vote_for() {
     assert!(!k[0].common().locked);
     assert!((k[0].opacity() - 0.4).abs() < 1e-9);
 }
+
+// ===========================================================================
+// Third pass: S1 DRAFT 6 §5 (every product of non-contiguous operands stands
+// where the BACKMOST operand stood) and S4 DRAFT 3 §4 (a group is one operand)
+// ===========================================================================
+
+/// F2pb's D: [300,350]×[0,50] green, not selected.
+fn dg() -> Element { with_id(rect(300.0, 0.0, 350.0, 50.0, green()), "d") }
+
+/// F2pb, back to front: A x 0–100 blue, D, B x 50–150 red. A and B carry
+/// ids a and b so that "keeps" and "fresh" can be read.
+fn f2pb() -> Model {
+    model_with(vec![
+        with_id(rect(0.0, 0.0, 100.0, 100.0, blue()), "a"),
+        dg(),
+        with_id(rect(50.0, 0.0, 150.0, 100.0, red()), "b"),
+    ], &[0, 2])
+}
+
+/// F3pb: F2pb, then C [75,125]×[25,75] yellow in front of B.
+fn f3pb() -> Model {
+    model_with(vec![
+        with_id(rect(0.0, 0.0, 100.0, 100.0, blue()), "a"),
+        dg(),
+        with_id(rect(50.0, 0.0, 150.0, 100.0, red()), "b"),
+        with_id(rect(75.0, 25.0, 125.0, 75.0, yellow()), "c"),
+    ], &[0, 2, 3])
+}
+
+fn fresh_id(e: &Element) -> bool {
+    matches!(id(e), Some(i) if !["a", "b", "c", "d"].contains(&i))
+}
+
+#[test]
+fn s1_e58_union_non_contiguous_lands_where_a_stood() {
+    let mut m = f2pb();
+    run(&mut m, "union");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(0.0, 150.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"));
+    assert!(fresh_id(&k[0]));
+    assert_eq!(*k[1], dg(), "D unchanged, in front of the result");
+    assert_eq!(sel(&m), top(1));
+}
+
+#[test]
+fn s1_e59_intersection_non_contiguous_lands_where_a_stood() {
+    let mut m = f2pb();
+    run(&mut m, "intersection");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(50.0, 100.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"));
+    assert!(fresh_id(&k[0]));
+    assert_eq!(*k[1], dg());
+    assert_eq!(sel(&m), top(1));
+}
+
+#[test]
+fn s1_e60_exclude_non_contiguous_lands_where_a_stood() {
+    let mut m = f2pb();
+    run(&mut m, "exclude");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_eq!(kind(&k[0]), "path");
+    assert_eq!(ring_count(&k[0]), 2);
+    assert_region(&k[0], &union_all(&[bar_ps(0.0, 50.0), bar_ps(100.0, 150.0)]));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"));
+    assert!(fresh_id(&k[0]));
+    assert_eq!(*k[1], dg());
+    assert_eq!(sel(&m), top(1));
+}
+
+#[test]
+fn s1_e61_subtract_back_non_contiguous_lands_where_a_stood() {
+    let mut m = f2pb();
+    run(&mut m, "subtract_back");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(100.0, 150.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"));
+    assert_eq!(id(&k[0]), Some("b"));
+    assert_eq!(*k[1], dg());
+    assert_eq!(sel(&m), top(1));
+}
+
+#[track_caller]
+fn assert_e62(m: &Model) {
+    let k = kids(m);
+    assert_eq!(k.len(), 3);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(0.0, 50.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("0000ff"));
+    assert_eq!(id(&k[0]), Some("a"));
+    assert_eq!(kind(&k[1]), "polygon");
+    assert_region(&k[1], &bar_ps(50.0, 150.0));
+    assert_eq!(fill_hex(&k[1]).as_deref(), Some("ff0000"));
+    assert_eq!(id(&k[1]), Some("b"));
+    assert_eq!(*k[2], dg(), "D unchanged, in front of the survivors");
+    assert_eq!(sel(m), top(2));
+}
+
+#[test]
+fn s1_e62_trim_non_contiguous_survivors_stand_together_where_a_stood() {
+    let mut m = f2pb();
+    run(&mut m, "trim");
+    assert_e62(&m);
+}
+
+#[test]
+fn s1_e63_merge_non_contiguous_nothing_joins_survivors_where_a_stood() {
+    let mut m = f2pb();
+    run(&mut m, "merge");
+    assert_e62(&m);
+}
+
+/// B [50,150]×[0,100] with C's square [75,125]×[25,75] cut out.
+fn b_minus_c() -> PolygonSet { boolean_subtract(&bar_ps(50.0, 150.0), &rps(75.0, 25.0, 125.0, 75.0)) }
+
+#[test]
+fn s1_e64_subtract_front_non_contiguous() {
+    let mut m = f3pb();
+    run(&mut m, "subtract_front");
+    let k = kids(&m);
+    assert_eq!(k.len(), 3);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &boolean_subtract(&bar_ps(0.0, 100.0), &rps(75.0, 25.0, 125.0, 75.0)));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("0000ff"));
+    assert_eq!(id(&k[0]), Some("a"));
+    assert_eq!(kind(&k[1]), "path");
+    assert_eq!(ring_count(&k[1]), 2);
+    assert_region(&k[1], &b_minus_c());
+    assert_eq!(fill_hex(&k[1]).as_deref(), Some("ff0000"));
+    assert_eq!(id(&k[1]), Some("b"));
+    assert_eq!(*k[2], dg());
+    assert_eq!(sel(&m), top(2));
+}
+
+#[test]
+fn s1_e65_crop_non_contiguous() {
+    let mut m = f3pb();
+    run(&mut m, "crop");
+    let k = kids(&m);
+    assert_eq!(k.len(), 3);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &rps(75.0, 25.0, 100.0, 75.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("0000ff"));
+    assert_eq!(id(&k[0]), Some("a"));
+    assert_eq!(kind(&k[1]), "polygon");
+    assert_region(&k[1], &rps(75.0, 25.0, 125.0, 75.0));
+    assert_eq!(fill_hex(&k[1]).as_deref(), Some("ff0000"));
+    assert_eq!(id(&k[1]), Some("b"));
+    assert_eq!(*k[2], dg());
+    assert_eq!(sel(&m), top(2));
+}
+
+#[test]
+fn s1_e66_trim_non_contiguous_three_survivors() {
+    let mut m = f3pb();
+    run(&mut m, "trim");
+    let k = kids(&m);
+    assert_eq!(k.len(), 4);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(0.0, 50.0));
+    assert_eq!(id(&k[0]), Some("a"));
+    assert_eq!(kind(&k[1]), "path");
+    assert_eq!(ring_count(&k[1]), 2);
+    assert_region(&k[1], &b_minus_c());
+    assert_eq!(id(&k[1]), Some("b"));
+    assert_eq!(kind(&k[2]), "polygon");
+    assert_region(&k[2], &rps(75.0, 25.0, 125.0, 75.0));
+    assert_eq!(fill_hex(&k[2]).as_deref(), Some("ffff00"));
+    assert_eq!(id(&k[2]), Some("c"));
+    assert_eq!(*k[3], dg());
+    assert_eq!(sel(&m), top(3));
+}
+
+#[test]
+fn s4_section4_a_non_contiguous_group_operand_lands_with_the_others_where_the_backmost_stood() {
+    // c [100,200] green, D, then G (a red, b blue) frontmost. TRIM: c's
+    // visible part (x 150–200) and G's survivor stand together at c's slot,
+    // back to front, and D stands in front of them.
+    let g = group(vec![rect(0.0, 0.0, 100.0, 100.0, red()), rect(50.0, 0.0, 150.0, 100.0, blue())]);
+    let mut m = model_with(vec![rect(100.0, 0.0, 200.0, 100.0, green()), dg(), g], &[0, 2]);
+    run(&mut m, "trim");
+    let k = kids(&m);
+    assert_eq!(k.len(), 3);
+    assert_region(&k[0], &bar_ps(150.0, 200.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("00ff00"));
+    assert_region(&k[1], &bar_ps(0.0, 150.0));
+    assert_eq!(fill_hex(&k[1]).as_deref(), Some("ff0000"));
+    assert_eq!(*k[2], dg());
+    assert_eq!(sel(&m), top(2));
+
+    // A group's UNION result likewise lands at the backmost operand's slot.
+    let g = group(vec![rect(0.0, 0.0, 100.0, 100.0, red()), rect(50.0, 0.0, 150.0, 100.0, blue())]);
+    let mut m = model_with(vec![rect(100.0, 0.0, 200.0, 100.0, green()), dg(), g], &[0, 2]);
+    run(&mut m, "union");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_region(&k[0], &bar_ps(0.0, 200.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"));
+    assert_eq!(*k[1], dg());
+    assert_eq!(sel(&m), top(1));
+}
+
+#[test]
+fn s1_draft6_contiguous_placement_is_unchanged() {
+    // Contiguous operands with bystanders on both sides: products at their
+    // operands' slots, exactly as before DRAFT 6.
+    let mut m = model_with(vec![dg(), bar(0.0, 100.0), bar(50.0, 150.0), d()], &[1, 2]);
+    run(&mut m, "trim");
+    let k = kids(&m);
+    assert_eq!(k.len(), 4);
+    assert_eq!(*k[0], dg());
+    assert_region(&k[1], &bar_ps(0.0, 50.0));
+    assert_region(&k[2], &bar_ps(50.0, 150.0));
+    assert_eq!(*k[3], d());
+    assert_eq!(sel(&m), vec![vec![0, 1], vec![0, 2]]);
+}
