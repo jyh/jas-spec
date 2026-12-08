@@ -1823,7 +1823,7 @@ public class Controller {
     /// elements (roots only: a selected descendant of a selected element rides
     /// inside it) leave their parent and become the operands, back to front,
     /// each keeping its id and every field. The compound stands where the
-    /// FRONTMOST operand stood, wears a FRESH identity (minted only when an
+    /// BACKMOST operand stood (S3 §2, DRAFT 5), wears a FRESH identity (minted only when an
     /// operand carried an id, exactly as a fresh UNION result: S1 §4) and the
     /// frontmost operand's paint (resolved by S4 §1), and is alone selected.
     /// Fewer than two operands, or operands that do not share one parent:
@@ -1847,11 +1847,15 @@ public class Controller {
             operation: operation, operands: operands, name: nil, id: id,
             fill: src.fill, stroke: src.stroke, opacity: booleanComposedOpacity(front),
             blendMode: front.blendMode)))
+        // The compound stands where the BACKMOST operand stood (S3 §2, DRAFT 5,
+        // A27: S1 §5's one rule). With contiguous operands that is the
+        // frontmost's place too; an element that stood between the operands
+        // stands in front of the compound.
         let opSet = Set(indices)
         var newKids: [Element] = []
         var at = 0
         for (i, child) in kids.enumerated() {
-            if i == indices[indices.count - 1] {
+            if i == indices[0] {
                 at = newKids.count
                 newKids.append(compound)
             } else if !opSet.contains(i) {
@@ -2147,7 +2151,9 @@ public class Controller {
             // The incremental split, back to front (S1 §5, DRAFT 4): each
             // later operand splits every piece it overlaps into the overlap,
             // then the remainder, in place; then its part no operand behind it
-            // covers follows them. Covering sets stay distinct, so each piece
+            // covers is added at the END of the whole sequence, after every
+            // piece, split or not (S1 §5, DRAFT 7; E69, E70). Covering sets
+            // stay distinct, so each piece
             // is already everything its covering set covers (S1 §2).
             var pieces: [(region: BoolPolygonSet, cover: [Int])] = []
             if !regions[0].isEmpty { pieces.append((regions[0], [0])) }

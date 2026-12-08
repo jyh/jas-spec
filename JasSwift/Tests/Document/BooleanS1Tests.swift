@@ -620,6 +620,97 @@ private func runBetween(_ m: Model, _ op: String, products count: Int) -> [Eleme
     #expect(bSelected(m) == [[0, 1]])
 }
 
+// MARK: - E67–E70 (DRAFT 7): two bystanders; a DIVIDE operand's own part at the end
+
+/// F3pbb: A x 0–100 blue; D [300,350]×[0,50] green; B x 50–150 red;
+/// W [300,350]×[60,110] magenta; C [75,125]×[25,75] yellow. D and W not selected.
+private func f3pbb(ids: Bool) -> Model {
+    let magenta = Fill(color: Color(r: 1, g: 0, b: 1))
+    return bModel([bRect(0, 0, 100, 100, boolBlue, id: ids ? "a" : nil),
+                   bRect(300, 0, 350, 50, boolGreen, id: ids ? "d" : nil),
+                   bRect(50, 0, 150, 100, boolRed, id: ids ? "b" : nil),
+                   bRect(300, 60, 350, 110, magenta, id: ids ? "w" : nil),
+                   bRect(75, 25, 125, 75, boolYellow, id: ids ? "c" : nil)],
+                  select: [0, 2, 4])
+}
+
+/// Runs `op` on F3pbb: `count` products first, then D, then W, unchanged;
+/// exactly the products selected.
+private func runTwoBetween(_ m: Model, _ op: String, products count: Int) -> [Element] {
+    let (d, w) = (bKids(m)[1], bKids(m)[3])
+    run(m, op)
+    let k = bKids(m)
+    #expect(k.count == count + 2, "\(op)")
+    guard k.count == count + 2 else { return [] }
+    #expect(k[count] == d && k[count + 1] == w, "\(op): D, then W, in front of the products")
+    #expect(bSelected(m) == (0..<count).map { [0, $0] }, "\(op)")
+    return Array(k[0..<count])
+}
+
+@Test func s1E67UnionWithTwoBystandersBetween() {
+    let p = runTwoBetween(f3pbb(ids: false), "union", products: 1)
+    guard p.count == 1 else { return }
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 0, 0, 150, 100) && p[0].fill == boolYellow)
+    #expect(p[0].id == nil, "MINT-WHERE-CARRIED: no operand carried an id")
+}
+
+@Test func s1E68TrimWithTwoBystandersBetween() {
+    let p = runTwoBetween(f3pbb(ids: true), "trim", products: 3)
+    guard p.count == 3 else { return }
+    #expect(p.map(\.id) == ["a", "b", "c"])
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 0, 0, 50, 100) && p[0].fill == boolBlue)
+    #expect(bIsEvenOddPath(p[1], rings: 2) && p[1].fill == boolRed && !bCovers(p[1], 100, 50)
+            && bCovers(p[1], 60, 50) && bCovers(p[1], 140, 50))
+    #expect(bIsPolygon(p[2]) && bBoxIs(p[2], 75, 25, 125, 75) && p[2].fill == boolYellow)
+}
+
+/// F3cb: A [0,100]² blue, B x 50–150 y 0–100 red, C `c` yellow; all selected.
+private func f3c(_ c: (Double, Double, Double, Double)) -> Model {
+    bModel([bRect(0, 0, 100, 100, boolBlue, id: "a"), bRect(50, 0, 150, 100, boolRed, id: "b"),
+            bRect(c.0, c.1, c.2, c.3, boolYellow, id: "c")])
+}
+
+@Test func s1E69DivideAddsAnOwnPartAfterEveryPiece() {
+    let m = f3c((25, 50, 75, 150))
+    run(m, "divide")
+    let k = bKids(m)
+    #expect(k.count == 6)
+    guard k.count == 6 else { return }
+    #expect(k.allSatisfy(bIsPolygon))
+    // [50,75]×[50,100], C's.
+    #expect(bBoxIs(k[0], 50, 50, 75, 100) && k[0].fill == boolYellow && bIsMinted(k[0].id))
+    // x 50–100 y 0–50 with x 75–100 y 50–100, B's.
+    #expect(bBoxIs(k[1], 50, 0, 100, 100) && k[1].fill == boolRed && bIsMinted(k[1].id))
+    #expect(bCovers(k[1], 60, 25) && bCovers(k[1], 90, 75) && !bCovers(k[1], 60, 75))
+    // [25,50]×[50,100], C's.
+    #expect(bBoxIs(k[2], 25, 50, 50, 100) && k[2].fill == boolYellow && bIsMinted(k[2].id))
+    // x 0–25 y 0–100 with x 25–50 y 0–50, A's: keeps A.
+    #expect(bBoxIs(k[3], 0, 0, 50, 100) && k[3].fill == boolBlue && k[3].id == "a")
+    #expect(bCovers(k[3], 10, 75) && bCovers(k[3], 40, 25) && !bCovers(k[3], 40, 75))
+    // x 100–150, B's.
+    #expect(bBoxIs(k[4], 100, 0, 150, 100) && k[4].fill == boolRed && bIsMinted(k[4].id))
+    // C's own part, at the end.
+    #expect(bBoxIs(k[5], 25, 100, 75, 150) && k[5].fill == boolYellow && bIsMinted(k[5].id))
+    #expect(Set(k.compactMap(\.id)).count == 6)
+    #expect(bSelected(m) == (0..<6).map { [0, $0] })
+}
+
+@Test func s1E70DivideAddsAnOwnPartAfterAPieceLeftUnsplit() {
+    let m = f3c((0, 50, 25, 150))
+    run(m, "divide")
+    let k = bKids(m)
+    #expect(k.count == 5)
+    guard k.count == 5 else { return }
+    #expect(k.allSatisfy(bIsPolygon))
+    #expect(bBoxIs(k[0], 50, 0, 100, 100) && k[0].fill == boolRed && bIsMinted(k[0].id))
+    #expect(bBoxIs(k[1], 0, 50, 25, 100) && k[1].fill == boolYellow && bIsMinted(k[1].id))
+    #expect(bBoxIs(k[2], 0, 0, 50, 100) && k[2].fill == boolBlue && k[2].id == "a")
+    #expect(bCovers(k[2], 10, 25) && bCovers(k[2], 40, 75) && !bCovers(k[2], 10, 75))
+    #expect(bBoxIs(k[3], 100, 0, 150, 100) && k[3].fill == boolRed && bIsMinted(k[3].id))
+    #expect(bBoxIs(k[4], 0, 100, 25, 150) && k[4].fill == boolYellow && bIsMinted(k[4].id))
+    #expect(bSelected(m) == (0..<5).map { [0, $0] })
+}
+
 // MARK: - §4 (DRAFT 5): FRESH's two id-key rules
 
 @Test func s1FreshIdKeyRules() {

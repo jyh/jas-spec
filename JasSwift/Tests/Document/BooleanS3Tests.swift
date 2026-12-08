@@ -166,15 +166,67 @@ private func asCompound(_ e: Element?) -> CompoundShape? {
     #expect(m.document == before)
 }
 
-@Test func s3Y4MakeStandsWhereTheFrontmostStood() {
-    let m = bModel([bRect(0, 0, 100, 100), bRect(300, 0, 310, 10, id: "x"), bRect(50, 0, 150, 100)],
-                   select: [0, 2])
+@Test func s3Y4MakeIsAltClickUnionInTheOnePlace() {
+    // Contiguous operands with a bystander behind: the compound stands in the
+    // operands' place (backmost and frontmost agree), after the bystander.
+    let m = bModel([bRect(300, 0, 310, 10, id: "x"), bRect(0, 0, 100, 100), bRect(50, 0, 150, 100)],
+                   select: [1, 2])
     Controller(model: m).makeCompoundShape()
     let kids = bKids(m)
     #expect(kids.count == 2 && kids[0].id == "x")
     #expect(asCompound(kids[1])?.operation == .union)
     #expect(asCompound(kids[1])?.id == nil, "no operand carried an id")
     #expect(bSelected(m) == [[0, 1]])
+}
+
+// MARK: - Y11–Y13 (DRAFT 5): a new compound stands where the BACKMOST operand stood
+
+private let yellowFill = Fill(color: Color(r: 1, g: 1, b: 0))
+
+/// S1's F2pb (no ids): A x 0–100 blue; D [300,350]×[0,50] green, not selected; B x 50–150 red.
+private func f2pb() -> Model {
+    bModel([bRect(0, 0, 100, 100, boolBlue), bRect(300, 0, 350, 50, boolGreen),
+            bRect(50, 0, 150, 100, boolRed)], select: [0, 2])
+}
+
+/// Checks: one compound (union) at [0,0] over `operands`, wearing the frontmost's
+/// paint, no id; D unchanged at [0,1]; exactly the compound selected.
+private func expectCompoundWhereTheBackmostStood(_ m: Model, _ operands: [Element], _ d: Element,
+                                                 _ label: String) {
+    let kids = bKids(m)
+    #expect(kids.count == 2, "\(label)")
+    guard kids.count == 2, let cs = asCompound(kids[0]) else {
+        Issue.record("\(label): no compound where A stood"); return
+    }
+    #expect(cs.operation == .union, "\(label)")
+    #expect(cs.operands == operands, "\(label): the operands, back to front, each keeping every field")
+    #expect(cs.id == nil, "\(label): MINT-WHERE-CARRIED, and no operand carried an id")
+    #expect(cs.fill == operands.last?.fill, "\(label)")
+    #expect(kids[1] == d, "\(label): D stands in front of the compound, unchanged")
+    #expect(bSelected(m) == [[0, 0]], "\(label)")
+}
+
+@Test func s3Y11MakeOfNonContiguousOperandsStandsWhereTheBackmostStood() {
+    let m = f2pb()
+    let k = bKids(m)
+    Controller(model: m).makeCompoundShape()
+    expectCompoundWhereTheBackmostStood(m, [k[0], k[2]], k[1], "Y11")
+}
+
+@Test func s3Y12AltClickUnionOfNonContiguousOperands() {
+    let m = f2pb()
+    let k = bKids(m)
+    Controller(model: m).applyCompoundCreation("union")
+    expectCompoundWhereTheBackmostStood(m, [k[0], k[2]], k[1], "Y12")
+}
+
+@Test func s3Y13MakeOfThreeNonContiguousOperands() {
+    let m = bModel([bRect(0, 0, 100, 100, boolBlue), bRect(300, 0, 350, 50, boolGreen),
+                    bRect(50, 0, 150, 100, boolRed), bRect(75, 25, 125, 75, yellowFill)],
+                   select: [0, 2, 3])
+    let k = bKids(m)
+    Controller(model: m).makeCompoundShape()
+    expectCompoundWhereTheBackmostStood(m, [k[0], k[2], k[3]], k[1], "Y13")
 }
 
 @Test func s3Y5ReleaseRestoresTheOperandsInPlace() {

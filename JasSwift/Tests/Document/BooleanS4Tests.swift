@@ -195,6 +195,46 @@ private func voters(aName: String?, bName: String?, aLocked: Bool, bLocked: Bool
     #expect(bSelected(t) == [[0, 1], [0, 2]])
 }
 
+// MARK: - DRAFT 4 (§4): C11–C13, Gb: A blue; X green, not selected; G′ = group(b red)
+
+/// Gb, no ids. Runs `op`; checks `count` products, then X unchanged in front of
+/// them, and exactly the products selected. Returns the products.
+private func runGb(_ op: String, products count: Int) -> [Element] {
+    let x = bRect(300, 0, 350, 50, boolGreen)
+    let m = bModel([bRect(0, 0, 100, 100, boolBlue), x,
+                    .group(Group(children: [bRect(50, 0, 150, 100, boolRed)]))], select: [0, 2])
+    run(m, op)
+    let k = bKids(m)
+    #expect(k.count == count + 1, "\(op)")
+    guard k.count == count + 1 else { return [] }
+    #expect(k[count] == x, "\(op): X stands in front of the products, unchanged")
+    #expect(bSelected(m) == (0..<count).map { [0, $0] }, "\(op)")
+    return Array(k[0..<count])
+}
+
+@Test func s4C11UnionWithAGroupFrontmostAndABystanderBetween() {
+    let p = runGb("union", products: 1)
+    guard p.count == 1 else { return }
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 0, 0, 150, 100) && p[0].fill == boolRed)
+    #expect(p[0].id == nil, "MINT-WHERE-CARRIED: nothing carried an id")
+}
+
+@Test func s4C12SubtractBackLeavesTheGroupsSurvivorWhereABackmostStood() {
+    let p = runGb("subtract_back", products: 1)
+    guard p.count == 1 else { return }
+    #expect(bIsPolygon(p[0]) && bBoxIs(p[0], 100, 0, 150, 100) && p[0].fill == boolRed)
+}
+
+@Test func s4C13DivideWithAGroupKeepsTheSequenceWhereTheBackmostStood() {
+    let p = runGb("divide", products: 3)
+    guard p.count == 3 else { return }
+    #expect(p.allSatisfy(bIsPolygon))
+    #expect(bBoxIs(p[0], 50, 0, 100, 100) && p[0].fill == boolRed && bIsMinted(p[0].id))
+    #expect(bBoxIs(p[1], 0, 0, 50, 100) && p[1].fill == boolBlue && p[1].id == nil)
+    #expect(bBoxIs(p[2], 100, 0, 150, 100) && p[2].fill == boolRed && bIsMinted(p[2].id))
+    #expect(p[0].id != p[2].id)
+}
+
 @Test func s4AGroupedSurvivorMatchesTheBareLeaf() {
     // The container-seeded relation, for a survivor: op(group[leaf]) == op(leaf).
     let plain = bModel([bRect(0, 0, 100, 100, boolRed), bRect(50, 0, 150, 100, boolBlue)])
