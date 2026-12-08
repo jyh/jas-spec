@@ -359,6 +359,16 @@ private let dialogActionFixtures = [
 ]
 
 @Test func dialogActionCorpusRunsOnTheStoreRoute() throws {
+    try dialogActionCorpusOnTheStoreRoute(.nonBoolean)
+}
+
+/// The boolean cases of `dialogActionCorpusRunsOnTheStoreRoute` (O96 BOOLEAN).
+@Test
+func dialogActionCorpusRunsOnTheStoreRoute_boolean_subset() throws {
+    try dialogActionCorpusOnTheStoreRoute(.booleanSubset)
+}
+
+private func dialogActionCorpusOnTheStoreRoute(_ half: O96Half) throws {
     let root = dialogFixtures()
     var cases: [[String: Any]] = []
     for f in dialogActionFixtures {
@@ -374,8 +384,11 @@ private let dialogActionFixtures = [
     final class Exported { var hint: String?; var bytes = Data() }
     let saved = PdfExport.save
     defer { PdfExport.save = saved }
+    var (ran, skipped) = (0, 0)
     for tc in cases {
         let name = tc["name"] as? String ?? "?"
+        guard half.takes(name) else { skipped += 1; continue }
+        ran += 1
         let exported = Exported()
         PdfExport.save = { bytes, hint in exported.hint = hint; exported.bytes = bytes }
         var found = runCase(tc, root: root)
@@ -393,10 +406,12 @@ private let dialogActionFixtures = [
             failures += found
         }
     }
-    #expect(failures.isEmpty, "\(failures.count) failure(s) over \(cases.count) case(s):\n\(failures.joined(separator: "\n"))")
+    #expect(failures.isEmpty, "\(failures.count) failure(s) over \(ran) case(s):\n\(failures.joined(separator: "\n"))")
     // TWO-SIDED: a declared gap that now passes reds until it is removed.
-    let closed = Set(swiftDialogGaps.keys).subtracting(gapsHeld).sorted()
+    let closed = Set(swiftDialogGaps.keys.filter(half.takes)).subtracting(gapsHeld).sorted()
     #expect(closed.isEmpty, "these declared gaps now pass: remove them from swiftDialogGaps: \(closed)")
+    half.expectCounts("dialogActionCorpusRunsOnTheStoreRoute", cases.map { $0["name"] as? String ?? "?" },
+                      ran: ran, skipped: skipped)
 }
 
 /// The cases this port fails for a reason measured and named, not yet repaired.

@@ -24,11 +24,24 @@ private func paintedHitCorpus() -> [[String: Any]] {
 }
 
 @Test func theSharedPaintedHitCorpus() throws {
+    try paintedHitCorpusRun(.nonBoolean)
+}
+
+/// The boolean rows of `theSharedPaintedHitCorpus` (O96 BOOLEAN).
+@Test
+func theSharedPaintedHitCorpus_boolean_subset() throws {
+    try paintedHitCorpusRun(.booleanSubset)
+}
+
+private func paintedHitCorpusRun(_ half: O96Half) throws {
     let cases = paintedHitCorpus()
     // Anti-vacuity: the corpus is the reference's 49 rows (a floor).
     #expect(cases.count >= 49, "corpus has \(cases.count) rows")
     var failures: [String] = []
+    var (ran, skipped) = (0, 0)
     for c in cases {
+        guard half.takes(c["name"] as? String ?? "?") else { skipped += 1; continue }
+        ran += 1
         let docData = try JSONSerialization.data(withJSONObject: c["document"]!)
         let doc = testJsonToDocument(String(data: docData, encoding: .utf8)!)
         let x = (c["x"] as! NSNumber).doubleValue
@@ -50,7 +63,9 @@ private func paintedHitCorpus() -> [[String: Any]] {
             failures.append("\(c["name"] ?? "?"): got \(got), law says \(expect)")
         }
     }
-    #expect(failures.isEmpty, "\(failures.count) of \(cases.count) rows:\n\(failures.joined(separator: "\n"))")
+    #expect(failures.isEmpty, "\(failures.count) of \(ran) rows:\n\(failures.joined(separator: "\n"))")
+    half.expectCounts("theSharedPaintedHitCorpus", cases.map { $0["name"] as? String ?? "?" },
+                      ran: ran, skipped: skipped)
 }
 
 /// A compound's own fill, which the corpus cannot carry (test_json omits a

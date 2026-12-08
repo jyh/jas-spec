@@ -133,7 +133,7 @@ public func panelMenu(_ kind: PanelKind) -> [PanelMenuItem] {
     case .paragraph: return ParagraphPanel.menuItems()
     case .artboards: return ArtboardsPanel.menuItems()
     case .align: return AlignPanel.menuItems()
-    case .boolean: return BooleanPanel.menuItems()
+    case .boolean: return menuItemsFromYaml("boolean_panel_content")
     case .opacity: return OpacityPanel.menuItems()
     case .magicWand: return MagicWandPanel.menuItems()
     case .symbols: return SymbolsPanel.menuItems()
@@ -185,7 +185,13 @@ public func panelDispatch(_ kind: PanelKind, cmd: String, addr: PanelAddr, layou
     case .paragraph: ParagraphPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .artboards: ArtboardsPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .align: AlignPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
-    case .boolean: BooleanPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
+    // No native module (the O96 excision removed it): Close closes the panel,
+    // every other row runs its YAML action.
+    // A disabled row does nothing when chosen (BOOLEAN S2 §2).
+    case .boolean:
+        guard booleanPanelMenuIsEnabled(cmd, model: model) else { return }
+        if cmd == "close_panel" { layoutApply(&layout, opClosePanel(addr)) }
+        else if let model = model { runYamlActionByName(cmd, params: [:], model: model) }
     case .opacity: OpacityPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .magicWand: MagicWandPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
     case .symbols: SymbolsPanel.dispatch(cmd, addr: addr, layout: &layout, model: model)
@@ -466,9 +472,50 @@ private func layoutHeldPanelState(_ contentId: String,
 /// Mirrors the Rust `panels::panel_is_enabled`.
 public func panelIsEnabled(_ kind: PanelKind, cmd: String,
                            layout: WorkspaceLayout, model: Model? = nil) -> Bool {
+    switch kind {
+    // The Boolean menu's enable table is native (BOOLEAN S2 §2, §7 A14): its
+    // yaml states no `enabled_when`, and the menu predicate context cannot
+    // read `selection_has_compound_shape` in the reference interpreter.
+    case .boolean: return booleanPanelMenuIsEnabled(cmd, model: model)
+    default: break
+    }
     let contentId = panelKindToContentId(kind)
     let ctx = panelMenuContext(contentId, layout: layout, model: model)
     return panelMenuIsEnabled(contentId, cmd, ctx: ctx)
+}
+
+/// BOOLEAN S2 §2, the Boolean panel menu's enable table, evaluated when the
+/// menu opens (and again when a row is chosen):
+///
+/// | item                                    | enabled when                                   |
+/// |-----------------------------------------|------------------------------------------------|
+/// | Repeat Boolean Operation                | `state.last_boolean_op != null` and count >= 2 |
+/// | Boolean Options…                        | always                                         |
+/// | Make Compound Shape                     | count >= 2                                     |
+/// | Release / Expand Compound Shape         | the selection holds a compound shape           |
+/// | Reset Panel · Close Boolean             | always                                         |
+///
+/// The count is the RAW selection count, as for the nine buttons (S1 §6).
+/// With no model there is no selection and nothing remembered.
+public func booleanPanelMenuIsEnabled(_ cmd: String, model: Model?) -> Bool {
+    let count = model?.document.selection.count ?? 0
+    switch cmd {
+    case "repeat_boolean_operation":
+        let last = model?.stateStore.get("last_boolean_op")
+        let remembered = last != nil && !(last is NSNull)
+        return remembered && count >= 2
+    case "make_compound_shape":
+        return count >= 2
+    case "release_compound_shape", "expand_compound_shape":
+        guard let doc = model?.document else { return false }
+        return doc.selection.contains {
+            if case .live(.compoundShape) = doc.tryGetElement($0.path) { return true }
+            return false
+        }
+    default:
+        // Boolean Options…, Reset Panel, Close Boolean.
+        return true
+    }
 }
 
 /// The `enabled_when:` predicate of the panel-menu entry whose runtime

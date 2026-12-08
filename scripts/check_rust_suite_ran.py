@@ -212,11 +212,13 @@ AREAS: dict[str, dict[str, str]] = {
     },
     "geometry": {
         "prefix": "geometry::",
-        "anchor": "geometry::live::tests::"
-                  "expand_of_a_split_compound_copies_every_other_field_to_every_ring",
-        "reason": "Live geometry's field-copying law across rings -- the shape of "
-                  "defect this repo has met repeatedly, where one field is "
-                  "forgotten and every other field agrees.",
+        "anchor": "geometry::element::rect_promotion_preservation_tests::"
+                  "rect_corner_drag_preserves_identity_and_appearance",
+        "reason": "An edit's field-preservation law (identity and appearance "
+                  "through a corner drag) -- the shape of defect this repo has met "
+                  "repeatedly, where one field is forgotten and every other field "
+                  "agrees. (The O96 BOOLEAN excision placeholdered the live "
+                  "geometry witness this replaced.)",
     },
     "interpreter": {
         "prefix": "interpreter::",
@@ -229,7 +231,7 @@ AREAS: dict[str, dict[str, str]] = {
     "painter": {
         "prefix": "painter::",
         "anchor": "painter::element_render::tests::"
-                  "the_subtract_rings_are_co_oriented_and_are_read_under_the_declared_even_odd_rule",
+                  "path_evenodd_winding_crosses_the_seam",
         "reason": "`emit_element` is the renderer of record for native (A6, "
                   "ratified), and the even-odd rule is a VALUE inside a call "
                   "rather than a call -- the class a whole-op witness pass "
