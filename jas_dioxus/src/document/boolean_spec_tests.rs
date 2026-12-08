@@ -968,15 +968,18 @@ fn s3_y4_make_compound_shape_is_a_union() {
 }
 
 #[test]
-fn s3_make_stands_in_the_frontmost_slot() {
+fn s3_make_stands_in_the_backmost_slot() {
+    // S3 DRAFT 5 §2 (A27): with an element between the operands, the
+    // compound stands where the BACKMOST operand stood, the element in front.
+    // (Before DRAFT 5: the frontmost's slot, after r.)
     let r = rect(300.0, 0.0, 350.0, 50.0, white());
     let mut m = model_with(vec![bar(0.0, 100.0), r.clone(), bar(50.0, 150.0)], &[0, 2]);
     Controller::make_compound_shape(&mut m);
     let k = kids(&m);
     assert_eq!(k.len(), 2);
-    assert_eq!(*k[0], r);
-    assert_eq!(kind(&k[1]), "compound");
-    assert_eq!(sel(&m), vec![vec![0, 1]]);
+    assert_eq!(kind(&k[0]), "compound");
+    assert_eq!(*k[1], r);
+    assert_eq!(sel(&m), vec![vec![0, 0]]);
 }
 
 #[test]
@@ -1870,4 +1873,235 @@ fn s1_draft6_contiguous_placement_is_unchanged() {
     assert_region(&k[2], &bar_ps(50.0, 150.0));
     assert_eq!(*k[3], d());
     assert_eq!(sel(&m), vec![vec![0, 1], vec![0, 2]]);
+}
+
+// ===========================================================================
+// Fourth pass: S1 DRAFT 7 (E67–E70: two bystanders; a DIVIDE operand's own
+// part at the end of the whole sequence), S3 DRAFT 5 (Y11–Y13: a new compound
+// stands where the BACKMOST operand stood), S4 DRAFT 4 (C11–C13)
+// ===========================================================================
+
+fn magenta() -> Option<Color> { Some(Color::rgb(1.0, 0.0, 1.0)) }
+
+/// F3pbb's W: [300,350]×[60,110] magenta, not selected.
+fn wm() -> Element { with_id(rect(300.0, 60.0, 350.0, 110.0, magenta()), "w") }
+
+/// F3pbb, back to front: A blue, D, B red, W, C yellow; D and W not
+/// selected. `ids` puts a, b, c on the operands.
+fn f3pbb(ids: bool) -> Model {
+    let tag = |e: Element, i: &str| if ids { with_id(e, i) } else { e };
+    model_with(vec![
+        tag(rect(0.0, 0.0, 100.0, 100.0, blue()), "a"),
+        dg(),
+        tag(rect(50.0, 0.0, 150.0, 100.0, red()), "b"),
+        wm(),
+        tag(rect(75.0, 25.0, 125.0, 75.0, yellow()), "c"),
+    ], &[0, 2, 4])
+}
+
+#[test]
+fn s1_e67_union_with_two_bystanders() {
+    let mut m = f3pbb(false);
+    run(&mut m, "union");
+    let k = kids(&m);
+    assert_eq!(k.len(), 3);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(0.0, 150.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ffff00"), "C is frontmost");
+    assert_eq!(id(&k[0]), None, "MINT-WHERE-CARRIED: no operand carried an id");
+    assert_eq!(*k[1], dg());
+    assert_eq!(*k[2], wm());
+    assert_eq!(sel(&m), top(1));
+}
+
+#[test]
+fn s1_e68_trim_with_two_bystanders() {
+    let mut m = f3pbb(true);
+    run(&mut m, "trim");
+    let k = kids(&m);
+    assert_eq!(k.len(), 5);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(0.0, 50.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("0000ff"));
+    assert_eq!(id(&k[0]), Some("a"));
+    assert_eq!(kind(&k[1]), "path");
+    assert_eq!(ring_count(&k[1]), 2);
+    assert_region(&k[1], &b_minus_c());
+    assert_eq!(fill_hex(&k[1]).as_deref(), Some("ff0000"));
+    assert_eq!(id(&k[1]), Some("b"));
+    assert_eq!(kind(&k[2]), "polygon");
+    assert_region(&k[2], &rps(75.0, 25.0, 125.0, 75.0));
+    assert_eq!(fill_hex(&k[2]).as_deref(), Some("ffff00"));
+    assert_eq!(id(&k[2]), Some("c"));
+    assert_eq!(*k[3], dg());
+    assert_eq!(*k[4], wm());
+    assert_eq!(sel(&m), top(3));
+}
+
+/// Checks a DIVIDE fragment: Polygon, region, fill, and whether it was
+/// minted (Some) or kept its operand's lack of an id (None).
+#[track_caller]
+fn assert_frag(e: &Element, want: &PolygonSet, hex: &str, minted: bool) {
+    assert_eq!(kind(e), "polygon");
+    assert_region(e, want);
+    assert_eq!(fill_hex(e).as_deref(), Some(hex));
+    assert_eq!(id(e).is_some(), minted, "id: {:?}", id(e));
+}
+
+#[test]
+fn s1_e69_divide_own_part_goes_after_a_piece_left_unsplit() {
+    let mut m = all_selected(vec![
+        rect(0.0, 0.0, 100.0, 100.0, blue()),
+        rect(50.0, 0.0, 150.0, 100.0, red()),
+        rect(25.0, 50.0, 75.0, 150.0, yellow()),
+    ]);
+    run(&mut m, "divide");
+    let k = kids(&m);
+    assert_eq!(k.len(), 6);
+    assert_frag(&k[0], &rps(50.0, 50.0, 75.0, 100.0), "ffff00", true);
+    assert_frag(&k[1], &union_all(&[rps(50.0, 0.0, 100.0, 50.0), rps(75.0, 50.0, 100.0, 100.0)]), "ff0000", true);
+    assert_frag(&k[2], &rps(25.0, 50.0, 50.0, 100.0), "ffff00", true);
+    assert_frag(&k[3], &union_all(&[rps(0.0, 0.0, 25.0, 100.0), rps(25.0, 0.0, 50.0, 50.0)]), "0000ff", false);
+    assert_frag(&k[4], &bar_ps(100.0, 150.0), "ff0000", true);
+    assert_frag(&k[5], &rps(25.0, 100.0, 75.0, 150.0), "ffff00", true);
+    let ids: Vec<&str> = k.iter().filter_map(|e| id(e)).collect();
+    let mut uniq = ids.clone();
+    uniq.sort();
+    uniq.dedup();
+    assert_eq!(uniq.len(), ids.len(), "minted ids are distinct");
+    assert_eq!(sel(&m), top(6));
+}
+
+#[test]
+fn s1_e70_divide_own_part_at_the_end_when_c_lies_left() {
+    let mut m = all_selected(vec![
+        rect(0.0, 0.0, 100.0, 100.0, blue()),
+        rect(50.0, 0.0, 150.0, 100.0, red()),
+        rect(0.0, 50.0, 25.0, 150.0, yellow()),
+    ]);
+    run(&mut m, "divide");
+    let k = kids(&m);
+    assert_eq!(k.len(), 5);
+    assert_frag(&k[0], &bar_ps(50.0, 100.0), "ff0000", true);
+    assert_frag(&k[1], &rps(0.0, 50.0, 25.0, 100.0), "ffff00", true);
+    assert_frag(&k[2], &union_all(&[rps(0.0, 0.0, 50.0, 50.0), rps(25.0, 50.0, 50.0, 100.0)]), "0000ff", false);
+    assert_frag(&k[3], &bar_ps(100.0, 150.0), "ff0000", true);
+    assert_frag(&k[4], &rps(0.0, 100.0, 25.0, 150.0), "ffff00", true);
+    assert_eq!(sel(&m), top(5));
+}
+
+/// F2pb without ids on A and B (Y11, Y12).
+fn f2pb_bare() -> Model {
+    model_with(vec![rect(0.0, 0.0, 100.0, 100.0, blue()), dg(), rect(50.0, 0.0, 150.0, 100.0, red())], &[0, 2])
+}
+
+#[track_caller]
+fn assert_y11(m: &Model) {
+    let k = kids(m);
+    assert_eq!(k.len(), 2);
+    let Element::Live(LiveVariant::CompoundShape(cs)) = k[0].as_ref() else { panic!("compound where A stood") };
+    assert_eq!(cs.operation, CompoundOperation::Union);
+    assert_eq!(cs.operands.len(), 2);
+    assert_eq!(*cs.operands[0], rect(0.0, 0.0, 100.0, 100.0, blue()));
+    assert_eq!(*cs.operands[1], rect(50.0, 0.0, 150.0, 100.0, red()));
+    assert_eq!(id(&k[0]), None, "fresh, no id: no operand carried one");
+    assert_eq!(cs.fill.map(|f| f.color.to_hex()).as_deref(), Some("ff0000"), "the frontmost operand's paint");
+    assert_eq!(*k[1], dg(), "D unchanged, in front of the compound");
+    assert_eq!(sel(m), top(1));
+}
+
+#[test]
+fn s3_y11_make_non_contiguous_stands_where_the_backmost_stood() {
+    let mut m = f2pb_bare();
+    Controller::make_compound_shape(&mut m);
+    assert_y11(&m);
+}
+
+#[test]
+fn s3_y12_alt_click_union_non_contiguous_as_y11() {
+    let mut m = f2pb_bare();
+    Controller::make_compound_shape_with_op(&mut m, CompoundOperation::Union);
+    assert_y11(&m);
+}
+
+#[test]
+fn s3_y13_make_over_f3pb() {
+    let mut m = f3pb();
+    Controller::make_compound_shape(&mut m);
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    let Element::Live(LiveVariant::CompoundShape(cs)) = k[0].as_ref() else { panic!("compound where A stood") };
+    assert_eq!(cs.operands.len(), 3);
+    assert_eq!(id(&cs.operands[0]), Some("a"));
+    assert_eq!(id(&cs.operands[1]), Some("b"));
+    assert_eq!(id(&cs.operands[2]), Some("c"));
+    assert_eq!(*cs.operands[2], with_id(rect(75.0, 25.0, 125.0, 75.0, yellow()), "c"), "every field kept");
+    assert!(fresh_id(&k[0]), "fresh: minted where an operand carried an id");
+    assert_eq!(*k[1], dg());
+    assert_eq!(sel(&m), top(1));
+}
+
+#[test]
+fn s3_make_contiguous_placement_is_unchanged() {
+    // Contiguous operands with bystanders on both sides: the compound stands
+    // in the operands' run, as before DRAFT 5.
+    let mut m = model_with(vec![dg(), bar(0.0, 100.0), bar(50.0, 150.0), d()], &[1, 2]);
+    Controller::make_compound_shape(&mut m);
+    let k = kids(&m);
+    assert_eq!(k.len(), 3);
+    assert_eq!(*k[0], dg());
+    assert_eq!(kind(&k[1]), "compound");
+    assert_eq!(*k[2], d());
+    assert_eq!(sel(&m), vec![vec![0, 1]]);
+}
+
+/// Gb, back to front: A blue, X green (not selected), G′ = group of b red.
+fn gb() -> Model {
+    model_with(vec![
+        rect(0.0, 0.0, 100.0, 100.0, blue()),
+        rect(300.0, 0.0, 350.0, 50.0, green()),
+        group(vec![rect(50.0, 0.0, 150.0, 100.0, red())]),
+    ], &[0, 2])
+}
+
+fn gb_x() -> Element { rect(300.0, 0.0, 350.0, 50.0, green()) }
+
+#[test]
+fn s4_c11_union_group_frontmost_non_contiguous() {
+    let mut m = gb();
+    run(&mut m, "union");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(0.0, 150.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"));
+    assert_eq!(id(&k[0]), None);
+    assert_eq!(*k[1], gb_x());
+    assert_eq!(sel(&m), top(1));
+}
+
+#[test]
+fn s4_c12_subtract_back_group_survivor_non_contiguous() {
+    let mut m = gb();
+    run(&mut m, "subtract_back");
+    let k = kids(&m);
+    assert_eq!(k.len(), 2);
+    assert_eq!(kind(&k[0]), "polygon");
+    assert_region(&k[0], &bar_ps(100.0, 150.0));
+    assert_eq!(fill_hex(&k[0]).as_deref(), Some("ff0000"));
+    assert_eq!(*k[1], gb_x());
+    assert_eq!(sel(&m), top(1));
+}
+
+#[test]
+fn s4_c13_divide_group_non_contiguous() {
+    let mut m = gb();
+    run(&mut m, "divide");
+    let k = kids(&m);
+    assert_eq!(k.len(), 4);
+    assert_frag(&k[0], &bar_ps(50.0, 100.0), "ff0000", true);
+    assert_frag(&k[1], &bar_ps(0.0, 50.0), "0000ff", false);
+    assert_frag(&k[2], &bar_ps(100.0, 150.0), "ff0000", true);
+    assert_eq!(*k[3], gb_x());
+    assert_eq!(sel(&m), top(3));
 }

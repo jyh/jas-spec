@@ -2145,7 +2145,7 @@ impl Controller {
 
     /// BOOLEAN S3 §2 (Make, and the panel's Alt/Option-click): the selected
     /// siblings leave their parent, in order, and become the operands of one
-    /// compound shape standing in the FRONTMOST operand's slot. The compound
+    /// compound shape standing in the BACKMOST operand's slot. The compound
     /// wears the frontmost operand's paint (fill, stroke, opacity, blend mode;
     /// S4 §1 for a group), every other field at its default, and a fresh id
     /// (minted when some operand carried an id). It alone is selected; one
@@ -2175,8 +2175,11 @@ impl Controller {
             stroke: paint.stroke,
             common,
         }));
-        let n = slots.len();
-        let at = slots[n - 1] + 1 - n;
+        // S3 §2 (DRAFT 5, A27): the compound stands where the BACKMOST
+        // operand stood. With contiguous operands that is the run they
+        // occupied; with an element between them, that element now stands in
+        // front of the compound.
+        let at = slots[0];
         let mut new_doc = doc.clone();
         let Some(kids) = new_doc.get_element_mut(&parent).and_then(|e| e.children_mut()) else { return };
         let kept: Vec<Rc<Element>> = kids
