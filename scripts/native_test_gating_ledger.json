@@ -163,6 +163,11 @@
       "reason": "THE ACTION CONFORMANCE CORPUS.",
       "blocked_by": "crate::workspace::app_state, via run_action_case. Predicted before the recorder split that this one would not come home with it, and confirmed after: the recorder split landed 2026-07-31 and this still needs the app shell."
     },
+    "jas_dioxus/src/cross_language_test.rs::action_corpus_boolean_subset": {
+      "kind": "debt",
+      "reason": "O96 BOOLEAN's twin of `action_corpus` (the excision's boolean subset, #[ignore]d until synthesis): it runs the same `action_corpus_run(half)` as its original, gated with it.",
+      "blocked_by": "`action_corpus_run`, web-gated with its original, so whatever blocks `action_corpus` blocks this. MEASURED 2026-11-30 on jas-spec db6564c74 by ungating the twin alone: a native `--tests` check gives exactly one error for it, E0425 `cannot find function action_corpus_run`."
+    },
     "jas_dioxus/src/cross_language_test.rs::generate_action_expected": {
       "kind": "debt",
       "reason": "The #[ignore]d bootstrap generator for the action goldens.",
@@ -173,10 +178,20 @@
       "reason": "The preservation invariants over the gesture corpus -- a document law with its own gate (check_preservation_corpus.py) watching the fixture side.",
       "blocked_by": "crate::recorder::replay::run_gesture_case, via run_gesture_model; function-gated on tools::tool::CanvasTool."
     },
+    "jas_dioxus/src/cross_language_test.rs::preservation_invariants_boolean_subset": {
+      "kind": "debt",
+      "reason": "O96 BOOLEAN's twin of `preservation_invariants` (the excision's boolean subset, #[ignore]d until synthesis): it runs the same `preservation_invariants_run(half)` as its original, gated with it.",
+      "blocked_by": "`preservation_invariants_run`, web-gated with its original, so whatever blocks `preservation_invariants` blocks this. MEASURED 2026-11-30 on jas-spec db6564c74 by ungating the twin alone: a native `--tests` check gives exactly one error for it, E0425 `cannot find function preservation_invariants_run`."
+    },
     "jas_dioxus/src/cross_language_test.rs::an_operation_on_a_group_equals_the_same_operation_on_its_member": {
       "kind": "debt",
       "reason": "CONTAINER-SEEDING -- the relation that found the seven, four of which turned out to be a real defect (a destructive boolean on a container produces unpainted artwork). It compares the app against itself under a transformation that must not matter, so it can see defects BOTH ports share, which no differential gate can. It runs in one build.",
       "blocked_by": "crate::recorder::replay::run_action_case, which needs workspace::app_state. MEASURED 2026-07-31 by ungating it after the recorder split: the first guess, `crate::recorder in unwrap_seeds`, was wrong -- the recorder module is native now and this still does not build. It comes home only when action replay does, i.e. with the app shell."
+    },
+    "jas_dioxus/src/cross_language_test.rs::an_operation_on_a_group_equals_the_same_operation_on_its_member_boolean_subset": {
+      "kind": "debt",
+      "reason": "O96 BOOLEAN's twin of `an_operation_on_a_group_equals_the_same_operation_on_its_member` (the excision's boolean subset, #[ignore]d until synthesis): it runs the same `container_seeded_equivalence(half)` as its original, gated with it.",
+      "blocked_by": "`container_seeded_equivalence`, web-gated with its original, so whatever blocks `an_operation_on_a_group_equals_the_same_operation_on_its_member` blocks this. MEASURED 2026-11-30 on jas-spec db6564c74 by ungating the twin alone: a native `--tests` check gives exactly one error for it, E0425 `cannot find function container_seeded_equivalence`."
     },
     "jas_dioxus/src/cross_language_test.rs::stroke_apply_panel_edit_corpus": {
       "kind": "debt",

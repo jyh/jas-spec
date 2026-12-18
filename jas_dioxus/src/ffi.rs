@@ -4892,8 +4892,21 @@ mod tests {
     /// pinned golden, which Swift must match.
     #[test]
     fn dialog_action_corpus_runs_on_the_engine_route() {
-        use crate::geometry::test_json::document_to_test_json;
         let _counters = crate::ffi_instr::test_lock::lock();
+        dialog_action_corpus_on_the_engine_route(crate::cross_language_test::tests::O96Half::NonBoolean);
+    }
+
+    /// The boolean cases of `dialog_action_corpus_runs_on_the_engine_route`
+    /// (O96 BOOLEAN). A stub's panic aborts the process here (it crosses the ABI).
+    #[test]
+    fn dialog_action_corpus_runs_on_the_engine_route_boolean_subset() {
+        let _counters = crate::ffi_instr::test_lock::lock();
+        dialog_action_corpus_on_the_engine_route(crate::cross_language_test::tests::O96Half::BooleanSubset);
+    }
+
+    /// The runner both halves share; the caller holds the ABI counter lock.
+    fn dialog_action_corpus_on_the_engine_route(half: crate::cross_language_test::tests::O96Half) {
+        use crate::geometry::test_json::document_to_test_json;
         let fixtures = concat!(env!("CARGO_MANIFEST_DIR"), "/../test_fixtures");
         let root = format!("{fixtures}/dialog_actions");
         let ws = Workspace::load().expect("workspace");
@@ -4906,8 +4919,14 @@ mod tests {
         // The floor: the count on the day the file was cut. A floor is a minimum.
         assert!(cases.len() >= 6, "the dialog-action corpus holds {} case(s)", cases.len());
         let mut failures = Vec::new();
+        let (mut ran, mut skipped) = (0, 0);
         for tc in &cases {
             let name = tc["name"].as_str().unwrap();
+            if !half.takes(name) {
+                skipped += 1;
+                continue;
+            }
+            ran += 1;
             let e = engine_on(tc["setup_svg"].as_str().unwrap());
             // `panel_state`: a panel's own state as the artist left it (a
             // selection made by clicking tiles, which no verb sets), written
@@ -5141,7 +5160,9 @@ mod tests {
             unsafe { jas_engine_free(e) };
         }
         assert!(failures.is_empty(), "{} failure(s) over {} case(s):\n{}",
-            failures.len(), cases.len(), failures.join("\n"));
+            failures.len(), ran, failures.join("\n"));
+        half.assert_counts("dialog_action_corpus_runs_on_the_engine_route",
+                           cases.iter().map(|tc| tc["name"].as_str().unwrap()), ran, skipped);
     }
 
     /// THE DIALOG DOOR, the shell's one non-YAML act: Escape or the window's

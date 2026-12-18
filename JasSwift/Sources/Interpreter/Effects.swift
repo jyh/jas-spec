@@ -3365,19 +3365,32 @@ func alignPlatformEffects(model: Model) -> [String: PlatformEffect] {
         "subtract_front", "subtract_back", "crop",
         "divide", "trim", "merge",
     ]
+    /// The five Boolean Options values as the dialog's OK last wrote them to
+    /// document state (S2 §1, §5), each falling back to its state.yaml default
+    /// when absent or mistyped. Precision is read as stored; an operation
+    /// clamps it to 0.001–100 (``BooleanOptions/effectivePrecision``, S2 §6).
     func booleanOptionsFromStore(_ store: StateStore) -> BooleanOptions {
-        let def = BooleanOptions()
-        let precision: Double
-        switch store.get("boolean_precision") {
-        case let d as Double: precision = d
-        case let i as Int: precision = Double(i)
-        default: precision = def.precision
+        func num(_ key: String, _ fallback: Double) -> Double {
+            switch store.get(key) {
+            case let n as NSNumber where !n.isBool: return n.doubleValue
+            case let d as Double: return d
+            case let i as Int: return Double(i)
+            default: return fallback
+            }
         }
-        let rrp = (store.get("boolean_remove_redundant_points") as? Bool) ?? def.removeRedundantPoints
-        let drup = (store.get("boolean_divide_remove_unpainted") as? Bool) ?? def.divideRemoveUnpainted
-        return BooleanOptions(precision: precision,
-                              removeRedundantPoints: rrp,
-                              divideRemoveUnpainted: drup)
+        func flag(_ key: String) -> Bool {
+            switch store.get(key) {
+            case let b as Bool: return b
+            case let n as NSNumber: return n.boolValue
+            default: return false
+            }
+        }
+        return BooleanOptions(
+            precision: num("boolean_precision", DEFAULT_PRECISION),
+            removeRedundantPoints: flag("boolean_remove_redundant_points"),
+            divideRemoveUnpainted: flag("boolean_divide_remove_unpainted"),
+            applySimplifyAfterOp: flag("boolean_apply_simplify_after_op"),
+            simplifyPrecision: num("boolean_simplify_precision", 0.5))
     }
     for op in booleanOps {
         effects["boolean_\(op)"] = { _, _, store in

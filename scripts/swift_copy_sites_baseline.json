@@ -99,21 +99,12 @@
       ]
     },
     "JasSwift/Sources/Document/Controller.swift::Path": {
-      "sites": 2,
+      "sites": 1,
       "missing": [
-        "fillGradient",
         "fillRule",
         "strokeBrush",
         "strokeBrushOverrides",
-        "strokeGradient",
         "toolOrigin"
-      ]
-    },
-    "JasSwift/Sources/Document/Controller.swift::Polygon": {
-      "sites": 1,
-      "missing": [
-        "fillGradient",
-        "strokeGradient"
       ]
     },
     "JasSwift/Sources/Geometry/Normalize.swift::Ellipse": {
