@@ -3366,13 +3366,11 @@ class CanvasNSView: NSView {
         ctx.setFillColor(canvasBackgroundColor)
         ctx.fill(bounds)
         // Sync model viewport size with the current canvas bounds.
-        // `wasDefault`: the construction-time default is being replaced.
         if let model = controller?.model {
             let cw = Double(bounds.width)
             let ch = Double(bounds.height)
             if cw > 0 && ch > 0 {
-                let wasDefault = abs(model.viewportW - 888.0) < 0.5
-                    && abs(model.viewportH - 900.0) < 0.5
+                // excised for O96: VIEWPORT S1
                 // Dedupe: @Published fires on every assignment, even
                 // when the new value equals the old. Without these
                 // guards, every canvas redraw publishes a Model
@@ -3382,10 +3380,6 @@ class CanvasNSView: NSView {
                 // library swatches.
                 if model.viewportW != cw { model.viewportW = cw }
                 if model.viewportH != ch { model.viewportH = ch }
-                if wasDefault {
-                    model.centerViewOnCurrentArtboard(
-                        artboardsPanelSelection: artboardsPanelSelectionIds(model))
-                }
             }
         }
         // Apply view transform: zoom + pan. Layers 2-9 draw in

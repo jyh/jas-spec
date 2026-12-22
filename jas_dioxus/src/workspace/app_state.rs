@@ -1335,16 +1335,10 @@ impl AppState {
         let cw = canvas.client_width() as f64;
         let ch = canvas.client_height() as f64;
         if cw <= 0.0 || ch <= 0.0 { return; }
-        // Cloned before the &mut borrow of self.tabs.
-        let panel_selection = self.artboards_panel_selection.clone();
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            let was_default = (tab.model.viewport_w - 888.0).abs() < 0.5
-                && (tab.model.viewport_h - 900.0).abs() < 0.5;
+            // excised for O96: VIEWPORT S1
             tab.model.viewport_w = cw;
             tab.model.viewport_h = ch;
-            if was_default {
-                tab.model.center_view_on_current_artboard(&panel_selection);
-            }
         }
     }
 
