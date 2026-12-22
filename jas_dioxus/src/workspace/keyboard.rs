@@ -13,7 +13,6 @@ use super::clipboard::{
     clipboard_read_and_paste, clipboard_write, download_file, open_file_dialog, selection_to_svg,
 };
 use crate::geometry::svg::document_to_svg;
-use crate::tools::tool::ToolKind;
 
 /// Check if the keyboard event originated from a text input element.
 /// When true, non-modifier keys (Backspace, Delete, letters) should
