@@ -481,48 +481,9 @@ impl CanvasTool for YamlTool {
     }
 
     fn cursor_css_override(&self) -> Option<String> {
-        // Tool-specific dynamic cursor handling. Hand flips between
-        // "grab" (idle) and "grabbing" (during drag). Zoom flips
-        // between "zoom-in" (idle) and "zoom-out" (Alt held during
-        // drag). Phase 1 reads tool state for the in-flight bits;
-        // Alt-during-idle flipping (no drag) is deferred since it
-        // requires keyboard handling outside the tool. Per
-        // HAND_TOOL.md §Cursor states and ZOOM_TOOL.md §Cursor
-        // states.
+        // Tool-specific dynamic cursor handling.
         match self.spec.id.as_str() {
-            "hand" => {
-                let mode = self.store.eval_context()
-                    .get("tool")
-                    .and_then(|t| t.get("hand"))
-                    .and_then(|h| h.get("mode"))
-                    .and_then(|m| m.as_str())
-                    .map(String::from)
-                    .unwrap_or_default();
-                if mode == "panning" {
-                    Some("grabbing".into())
-                } else {
-                    self.spec.cursor.clone()
-                }
-            }
-            "zoom" => {
-                let ctx = self.store.eval_context();
-                let alt_held = ctx.get("tool")
-                    .and_then(|t| t.get("zoom"))
-                    .and_then(|z| z.get("alt_held"))
-                    .and_then(|a| a.as_bool())
-                    .unwrap_or(false);
-                // alt_held is updated on every on_mousemove (drag or
-                // idle), so the cursor flip tracks modifier state as
-                // soon as the cursor moves with Alt held -- not only
-                // during a scrubby drag. Mode is no longer part of
-                // the gate; both idle Alt-click and drag-with-Alt
-                // want the zoom-out glyph.
-                if alt_held {
-                    Some("zoom-out".into())
-                } else {
-                    self.spec.cursor.clone()
-                }
-            }
+            // excised for O96: VIEWPORT S4: the cursors of two tools
             "artboard" => {
                 // Per ARTBOARD_TOOL.md §Cursor states. During a drag
                 // the cursor reflects the gesture in flight (move /
@@ -2454,135 +2415,16 @@ mod tests {
     }
 
     #[test]
-    fn zoom_tool_scrubby_drag_uses_initial_view_state_from_tool_store() {
-        // doc.zoom.scrubby anchors the new zoom + pan at the
-        // pre-drag baseline, which it reads via
-        // read_tool_zoom_state(store, ...). Bug: previously it
-        // read from the dispatch ctx, which only carries
-        // {event, active_document, preferences} -- no `tool`
-        // namespace -- so initial_zoom defaulted to 1.0 and
-        // initial_offx/y to 0.0, regardless of the model's
-        // actual pre-drag view state. With view_offset != 0
-        // (always the case post-center_view_on_current_artboard)
-        // the very first scrubby move reanchored from the wrong
-        // origin and the artboard "jumped".
-        use crate::interpreter::workspace::Workspace;
-        let ws = Workspace::load().expect("embedded workspace must parse");
-        let zoom_spec = ws.data().get("tools").and_then(|t| t.get("zoom"))
-            .expect("workspace must declare a zoom tool");
-        let spec = ToolSpec::from_workspace_tool(zoom_spec).unwrap();
-        let mut tool = YamlTool::new(spec);
-        let mut model = Model::default();
-        model.viewport_w = 800.0;
-        model.viewport_h = 600.0;
-        // Centered Letter would land here; what matters is that
-        // these are the values the scrubby anchor must read back.
-        model.zoom_level    = 1.0;
-        model.view_offset_x = 100.0;
-        model.view_offset_y = 50.0;
-
-        tool.activate(&mut model);
-        // Press at (200, 200), then move 1 px to start a drag
-        // (still under the 4-px move threshold so no zoom yet),
-        // then move past the threshold to trigger scrubby.
-        tool.on_press(&mut model, 200.0, 200.0, false, false);
-        tool.on_move(&mut model, 210.0, 200.0, false, false, true);
-
-        // Sanity: the document point that was under the press
-        // (in initial coordinates) should still be near the press
-        // after the scrubby move. With initial_offx wrongly
-        // defaulted to 0.0 the press anchor would land hundreds of
-        // px off and the artboard "jumps".
-        let z = model.zoom_level;
-        let doc_x_under_press = (200.0 - model.view_offset_x) / z;
-        let initial_doc_x_under_press = (200.0 - 100.0) / 1.0; // = 100
-        assert!(
-            (doc_x_under_press - initial_doc_x_under_press).abs() < 0.5,
-            "scrubby should keep press anchored: doc_x under press now \
-             {doc_x_under_press} vs initial {initial_doc_x_under_press} \
-             (zoom={z}, off=({}, {}))",
-            model.view_offset_x, model.view_offset_y,
-        );
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn zoom_tool_scrubby_drag_uses_initial_view_state_from_tool_store() {}
 
     #[test]
-    fn zoom_tool_click_dispatches_zoom_in_action() {
-        // Reproduces the Zoom-tool click-to-zoom flow end-to-end:
-        // on_mouseup with no significant motion fires
-        // `dispatch: { action: zoom_in, params: {anchor_x, anchor_y} }`.
-        // Without the workspace actions catalog plumbed into
-        // YamlTool::dispatch, that dispatch silently no-ops and the
-        // model's zoom_level stays at 1.0.
-        use crate::interpreter::workspace::Workspace;
-        let ws = Workspace::load().expect("embedded workspace must parse");
-        let zoom_spec = ws.data().get("tools").and_then(|t| t.get("zoom"))
-            .expect("workspace must declare a zoom tool");
-        let spec = ToolSpec::from_workspace_tool(zoom_spec).unwrap();
-        let mut tool = YamlTool::new(spec);
-        let mut model = Model::default();
-        model.viewport_w = 800.0;
-        model.viewport_h = 600.0;
-        let z_before = model.zoom_level;
-        assert_eq!(z_before, 1.0, "default zoom is 1.0");
-
-        // Activate the tool so on_enter seeds tool state defaults.
-        tool.activate(&mut model);
-        // Simulate a press-then-immediate-release at the same point
-        // (no motion → click branch in on_mouseup).
-        tool.on_press(&mut model, 100.0, 100.0, false, false);
-        tool.on_release(&mut model, 100.0, 100.0, false, false);
-
-        assert!(
-            model.zoom_level > z_before,
-            "click should zoom in; zoom_level={} (expected > 1.0)",
-            model.zoom_level,
-        );
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn zoom_tool_click_dispatches_zoom_in_action() {}
 
     #[test]
-    fn hand_pan_uses_initial_view_offset_from_active_document() {
-        // Reproduces the hand-tool drag flow: on_mousedown captures
-        // active_document.view_offset_x as initial_offx; on_mousemove
-        // doc.pan.apply uses initial + (cursor - press). After a 30 px
-        // drag from a 100 px starting offset the new view_offset_x
-        // must be 130, not 30 (which would mean the dispatch ctx
-        // resolved active_document.view_offset_x to 0/Null).
-        let raw = serde_json::json!({
-            "id": "hand",
-            "state": {
-                "press_x":      { "default": 0.0 },
-                "initial_offx": { "default": 0.0 },
-            },
-            "handlers": {
-                "on_mousedown": [
-                    { "set": { "tool.hand.press_x":      "event.x" } },
-                    { "set": { "tool.hand.initial_offx": "active_document.view_offset_x" } }
-                ],
-                "on_mousemove": [
-                    { "doc.pan.apply": {
-                        "press_x":      "tool.hand.press_x",
-                        "press_y":      "0.0",
-                        "cursor_x":     "event.x",
-                        "cursor_y":     "0.0",
-                        "initial_offx": "tool.hand.initial_offx",
-                        "initial_offy": "0.0",
-                    }}
-                ]
-            }
-        });
-        let spec = ToolSpec::from_workspace_tool(&raw).unwrap();
-        let mut tool = YamlTool::new(spec);
-        let mut model = Model::default();
-        model.view_offset_x = 100.0;
-
-        tool.on_press(&mut model, 50.0, 0.0, false, false);
-        tool.on_move(&mut model, 80.0, 0.0, false, false, true);
-
-        assert_eq!(
-            model.view_offset_x, 130.0,
-            "view_offset_x should be initial (100) + drag delta (30)",
-        );
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn hand_pan_uses_initial_view_offset_from_active_document() {}
 
     #[test]
     fn on_press_dispatches_doc_effects_against_real_model() {
@@ -6121,36 +5963,8 @@ mod tests {
     // non-vacuous precisely because the matching apply case proves the
     // identical-but-uninterrupted path DOES move the view.
 
-    /// Load the real Zoom tool from the embedded workspace bundle.
-    fn zoom_yaml_tool() -> Option<YamlTool> {
-        use crate::interpreter::workspace::Workspace;
-        let ws = Workspace::load()?;
-        let spec = ws.data().get("tools")?.get("zoom")?;
-        YamlTool::from_workspace_tool(spec)
-    }
 
-    /// Load the real Hand tool from the embedded workspace bundle.
-    fn hand_yaml_tool() -> Option<YamlTool> {
-        use crate::interpreter::workspace::Workspace;
-        let ws = Workspace::load()?;
-        let spec = ws.data().get("tools")?.get("hand")?;
-        YamlTool::from_workspace_tool(spec)
-    }
 
-    /// Read `preferences.viewport.zoom_step` out of the embedded bundle
-    /// so the tests assert against the REAL production factor rather
-    /// than a hardcoded guess. Panics loudly if the bundle is missing
-    /// the key (the tests are meaningless without it).
-    fn bundle_zoom_step() -> f64 {
-        use crate::interpreter::workspace::Workspace;
-        let ws = Workspace::load().expect("embedded workspace must parse");
-        ws.data()
-            .get("preferences")
-            .and_then(|p| p.get("viewport"))
-            .and_then(|v| v.get("zoom_step"))
-            .and_then(|z| z.as_f64())
-            .expect("preferences.viewport.zoom_step must exist in the bundle")
-    }
 
     /// Minimal one-layer document for the VIEWPORT tools. They ignore
     /// document content entirely (they touch only view state), so an
@@ -6179,327 +5993,34 @@ mod tests {
     // ── Hand ───────────────────────────────────────────────────────
 
     #[test]
-    fn hand_parity_drag_pans_view_offset_by_screen_delta() {
-        let Some(mut tool) = hand_yaml_tool() else { return };
-        let mut model = viewport_model();
-        // Start from a NON-zero baseline offset so the test proves the
-        // pan is `initial + delta`, not just `delta`.
-        model.view_offset_x = 30.0;
-        model.view_offset_y = -10.0;
-        let before_doc = doc_json(&model);
-        let z_before = model.zoom_level;
-
-        // Press at screen (100,100); drag to (160,135).
-        //   delta = (160-100, 135-100) = (+60, +35)
-        // doc.pan.apply: off = initial + delta (SAME sign), so
-        //   off_x = 30 + 60 = 90
-        //   off_y = -10 + 35 = 25
-        tool.on_press(&mut model, 100.0, 100.0, false, false);
-        tool.on_move(&mut model, 160.0, 135.0, false, false, true);
-
-        assert!(
-            (model.view_offset_x - 90.0).abs() < 1e-9,
-            "pan must shift view_offset_x by the +60 screen delta from \
-             the initial 30 to 90, got {}",
-            model.view_offset_x,
-        );
-        assert!(
-            (model.view_offset_y - 25.0).abs() < 1e-9,
-            "pan must shift view_offset_y by the +35 screen delta from \
-             the initial -10 to 25, got {}",
-            model.view_offset_y,
-        );
-        // The pan must touch ONLY the offset — zoom and document stay put.
-        assert!(
-            (model.zoom_level - z_before).abs() < 1e-9,
-            "a Hand pan must not change zoom_level",
-        );
-        assert_eq!(doc_json(&model), before_doc, "a Hand pan must not mutate the document");
-        assert!(!model.can_undo(), "a view-only pan must leave no undo step");
-
-        // Idempotency: a SECOND move to the same cursor recomputes from
-        // press+initial, so the offset is identical (not doubled).
-        tool.on_move(&mut model, 160.0, 135.0, false, false, true);
-        assert!(
-            (model.view_offset_x - 90.0).abs() < 1e-9
-                && (model.view_offset_y - 25.0).abs() < 1e-9,
-            "doc.pan.apply must be idempotent: re-issuing the same cursor \
-             must not accumulate, got ({}, {})",
-            model.view_offset_x, model.view_offset_y,
-        );
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn hand_parity_drag_pans_view_offset_by_screen_delta() {}
 
     #[test]
-    fn hand_parity_escape_mid_pan_restores_initial_offset() {
-        let Some(mut tool) = hand_yaml_tool() else { return };
-        let mut model = viewport_model();
-        model.view_offset_x = 30.0;
-        model.view_offset_y = -10.0;
-        let off_x0 = model.view_offset_x;
-        let off_y0 = model.view_offset_y;
-        let before_doc = doc_json(&model);
-
-        // Begin the SAME pan proven to move the view in the drag case,
-        // but press Escape BEFORE the next event. Escape's on_keydown
-        // restores the pre-drag offset (initial_offx/offy) via
-        // doc.zoom.set_full and sets mode back to idle.
-        tool.on_press(&mut model, 100.0, 100.0, false, false);
-        tool.on_move(&mut model, 160.0, 135.0, false, false, true);
-        // Mid-pan the view IS shifted (90, 25) — same as the drag case.
-        assert!(
-            (model.view_offset_x - 90.0).abs() < 1e-9
-                && (model.view_offset_y - 25.0).abs() < 1e-9,
-            "precondition: mid-pan offset must be the moved (90,25), got \
-             ({}, {})",
-            model.view_offset_x, model.view_offset_y,
-        );
-
-        tool.on_key_event(&mut model, "Escape", KeyMods::default());
-
-        assert!(
-            (model.view_offset_x - off_x0).abs() < 1e-9
-                && (model.view_offset_y - off_y0).abs() < 1e-9,
-            "Escape mid-pan must restore the initial offset ({off_x0}, \
-             {off_y0}), got ({}, {})",
-            model.view_offset_x, model.view_offset_y,
-        );
-
-        // A subsequent mousemove must NOT re-pan: Escape set mode=idle,
-        // so the on_mousemove `mode == 'panning'` guard now fails.
-        tool.on_move(&mut model, 300.0, 300.0, false, false, true);
-        assert!(
-            (model.view_offset_x - off_x0).abs() < 1e-9
-                && (model.view_offset_y - off_y0).abs() < 1e-9,
-            "after Escape (mode idle) a further move must not re-pan, got \
-             ({}, {})",
-            model.view_offset_x, model.view_offset_y,
-        );
-        assert_eq!(doc_json(&model), before_doc, "an escaped pan must not mutate the document");
-        assert!(!model.can_undo(), "an escaped pan must leave no undo step");
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn hand_parity_escape_mid_pan_restores_initial_offset() {}
 
     #[test]
-    fn hand_parity_mode_idle_panning_idle_lifecycle() {
-        let Some(mut tool) = hand_yaml_tool() else { return };
-        let mut model = viewport_model();
-
-        // Helper to read tool.hand.mode out of the tool's own store.
-        let read_mode = |t: &YamlTool| -> String {
-            t.store
-                .eval_context()
-                .get("tool")
-                .and_then(|x| x.get("hand"))
-                .and_then(|h| h.get("mode"))
-                .and_then(|m| m.as_str())
-                .map(String::from)
-                .unwrap_or_default()
-        };
-
-        // on_enter resets to idle.
-        tool.activate(&mut model);
-        assert_eq!(read_mode(&tool), "idle", "mode must start idle after activate");
-
-        // mousedown => panning.
-        tool.on_press(&mut model, 100.0, 100.0, false, false);
-        assert_eq!(read_mode(&tool), "panning", "mousedown must enter panning");
-
-        // mouseup => idle.
-        tool.on_release(&mut model, 160.0, 135.0, false, false);
-        assert_eq!(read_mode(&tool), "idle", "mouseup must return to idle");
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn hand_parity_mode_idle_panning_idle_lifecycle() {}
 
     // ── Zoom ───────────────────────────────────────────────────────
 
     #[test]
-    fn zoom_parity_plain_click_zooms_in_by_zoom_step() {
-        let Some(mut tool) = zoom_yaml_tool() else { return };
-        let mut model = viewport_model();
-        let before_doc = doc_json(&model);
-        let step = bundle_zoom_step();
-        // Sanity: the bundle ships the documented 1.2 step.
-        assert!(
-            (step - 1.2).abs() < 1e-9,
-            "zoom.yaml/preferences must ship zoom_step 1.2, read {step}",
-        );
-
-        // Plain CLICK: press + release at the SAME screen point, no
-        // intervening move => moved stays false => the not-moved branch
-        // dispatches zoom_in anchored at the click.
-        //   z_new   = 1.0 * 1.2 = 1.2
-        //   anchor  = (200, 150) (screen)
-        //   doc_a   = (200-0)/1, (150-0)/1 = (200, 150)
-        //   off_new = anchor - doc_a*z_new = 200 - 200*1.2 = -40
-        //                                    150 - 150*1.2 = -30
-        tool.on_press(&mut model, 200.0, 150.0, false, false);
-        tool.on_release(&mut model, 200.0, 150.0, false, false);
-
-        let expected_zoom = 1.0 * step; // 1.2
-        assert!(
-            (model.zoom_level - expected_zoom).abs() < 1e-9,
-            "a plain click must zoom IN to 1.0*{step} = {expected_zoom}, \
-             got {}",
-            model.zoom_level,
-        );
-        assert!(
-            (model.view_offset_x - (-40.0)).abs() < 1e-9
-                && (model.view_offset_y - (-30.0)).abs() < 1e-9,
-            "click-zoom must recenter offset to (-40,-30) so screen \
-             (200,150) stays glued to its doc point, got ({}, {})",
-            model.view_offset_x, model.view_offset_y,
-        );
-        // The clicked SCREEN point maps to the SAME doc point before and
-        // after the zoom — the invariant the recenter exists to keep.
-        let doc_before = (200.0 - 0.0) / 1.0; // = 200
-        let doc_after = (200.0 - model.view_offset_x) / model.zoom_level;
-        assert!(
-            (doc_after - doc_before).abs() < 1e-9,
-            "the clicked screen x must map to the same doc x (={doc_before}) \
-             after the zoom, got {doc_after}",
-        );
-        assert_eq!(doc_json(&model), before_doc, "a zoom click must not mutate the document");
-        assert!(!model.can_undo(), "a view-only zoom must leave no undo step");
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn zoom_parity_plain_click_zooms_in_by_zoom_step() {}
 
     #[test]
-    fn zoom_parity_alt_click_zooms_out() {
-        let Some(mut tool) = zoom_yaml_tool() else { return };
-        let mut model = viewport_model();
-        let before_doc = doc_json(&model);
-        let step = bundle_zoom_step();
-
-        // ALT-click (alt = the LAST bool arg of the seam). alt_at_press
-        // latches true on mousedown, so the not-moved branch dispatches
-        // zoom_OUT with factor 1/step.
-        //   z_new   = 1.0 * (1/1.2) = 0.833333…
-        //   anchor  = (200, 150)
-        //   off_new = 200 - 200*z_new ; 150 - 150*z_new
-        tool.on_press(&mut model, 200.0, 150.0, false, true);
-        tool.on_release(&mut model, 200.0, 150.0, false, true);
-
-        let expected_zoom = 1.0 / step; // 0.83333…
-        assert!(
-            (model.zoom_level - expected_zoom).abs() < 1e-9,
-            "an Alt-click must zoom OUT to 1.0/{step} = {expected_zoom}, \
-             got {}",
-            model.zoom_level,
-        );
-        assert!(
-            model.zoom_level < 1.0,
-            "Alt-click must DECREASE zoom below 1.0, got {}",
-            model.zoom_level,
-        );
-        let expected_off_x = 200.0 - 200.0 * expected_zoom;
-        let expected_off_y = 150.0 - 150.0 * expected_zoom;
-        assert!(
-            (model.view_offset_x - expected_off_x).abs() < 1e-9
-                && (model.view_offset_y - expected_off_y).abs() < 1e-9,
-            "Alt-click recenter must put offset at ({expected_off_x}, \
-             {expected_off_y}), got ({}, {})",
-            model.view_offset_x, model.view_offset_y,
-        );
-        // Same screen->doc invariant under zoom-out.
-        let doc_after = (200.0 - model.view_offset_x) / model.zoom_level;
-        assert!(
-            (doc_after - 200.0).abs() < 1e-9,
-            "the clicked screen x must still map to doc 200 after zoom-out, \
-             got {doc_after}",
-        );
-        assert_eq!(doc_json(&model), before_doc, "an Alt zoom click must not mutate the document");
-        assert!(!model.can_undo(), "a view-only zoom must leave no undo step");
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn zoom_parity_alt_click_zooms_out() {}
 
     #[test]
-    fn zoom_parity_escape_mid_scrubby_drag_restores_initial_view() {
-        let Some(mut tool) = zoom_yaml_tool() else { return };
-        let mut model = viewport_model();
-        // Non-identity starting view so the restore target is distinctive.
-        model.zoom_level = 2.0;
-        model.view_offset_x = 15.0;
-        model.view_offset_y = 25.0;
-        let z0 = model.zoom_level;
-        let off_x0 = model.view_offset_x;
-        let off_y0 = model.view_offset_y;
-        let before_doc = doc_json(&model);
-
-        // Scrubby is on by default in the bundle, so a horizontal drag
-        // past the 4px threshold applies a continuous scrubby zoom on
-        // each move. Press captures the initial snapshot; the move
-        // (>4px in x) flips moved=true and writes a NEW zoom/offset.
-        tool.on_press(&mut model, 100.0, 100.0, false, false);
-        tool.on_move(&mut model, 180.0, 100.0, false, false, true);
-
-        // Precondition: the scrubby move actually CHANGED the view (so
-        // the Escape restore is non-vacuous).
-        assert!(
-            (model.zoom_level - z0).abs() > 1e-6,
-            "precondition: a >4px scrubby drag must change zoom from {z0}, \
-             got {}",
-            model.zoom_level,
-        );
-
-        // Escape mid-drag: zoom.yaml restores the pre-drag snapshot
-        // (initial_zoom/offx/offy) via doc.zoom.set_full and idles.
-        tool.on_key_event(&mut model, "Escape", KeyMods::default());
-
-        assert!(
-            (model.zoom_level - z0).abs() < 1e-9
-                && (model.view_offset_x - off_x0).abs() < 1e-9
-                && (model.view_offset_y - off_y0).abs() < 1e-9,
-            "Escape mid-scrubby must restore the pre-drag view (z={z0}, \
-             off=({off_x0},{off_y0})), got (z={}, off=({},{}))",
-            model.zoom_level, model.view_offset_x, model.view_offset_y,
-        );
-
-        // After Escape (mode idle) a further move must NOT re-zoom.
-        tool.on_move(&mut model, 300.0, 100.0, false, false, true);
-        assert!(
-            (model.zoom_level - z0).abs() < 1e-9,
-            "after Escape (mode idle) a further move must not re-zoom, got {}",
-            model.zoom_level,
-        );
-        assert_eq!(doc_json(&model), before_doc, "an escaped zoom must not mutate the document");
-        assert!(!model.can_undo(), "an escaped zoom must leave no undo step");
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn zoom_parity_escape_mid_scrubby_drag_restores_initial_view() {}
 
     #[test]
-    fn zoom_parity_subthreshold_drag_is_a_click() {
-        // A press + tiny move (<=4px) + release is NOT a drag: moved
-        // stays false, so mouseup takes the click branch and zooms IN
-        // by zoom_step. Proves the 4px click-vs-drag threshold and that
-        // scrubby did NOT fire on the sub-threshold move.
-        let Some(mut tool) = zoom_yaml_tool() else { return };
-        let mut model = viewport_model();
-        let step = bundle_zoom_step();
-
-        tool.on_press(&mut model, 200.0, 150.0, false, false);
-        // 3px in x, 0 in y — both within the >4px gate, so moved stays
-        // false and no scrubby zoom is written on the move.
-        tool.on_move(&mut model, 203.0, 150.0, false, false, true);
-        assert!(
-            (model.zoom_level - 1.0).abs() < 1e-9,
-            "a sub-threshold move must NOT scrubby-zoom; zoom must still \
-             be 1.0, got {}",
-            model.zoom_level,
-        );
-
-        tool.on_release(&mut model, 203.0, 150.0, false, false);
-        // Release takes the click branch => zoom IN by step. Anchor is
-        // the RELEASE point (203,150): off_x = 203 - 203*1.2.
-        assert!(
-            (model.zoom_level - step).abs() < 1e-9,
-            "a sub-threshold gesture must commit as a click-zoom to {step}, \
-             got {}",
-            model.zoom_level,
-        );
-        let expected_off_x = 203.0 - 203.0 * step;
-        assert!(
-            (model.view_offset_x - expected_off_x).abs() < 1e-9,
-            "click-zoom anchor must be the release point (203): off_x = \
-             {expected_off_x}, got {}",
-            model.view_offset_x,
-        );
-        assert!(!model.can_undo(), "a view-only zoom must leave no undo step");
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn zoom_parity_subthreshold_drag_is_a_click() {}
 
     // ── Magic Wand gesture seam ─────────────────────────────────────
     //

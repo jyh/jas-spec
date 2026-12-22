@@ -465,83 +465,11 @@ pub(crate) fn make_keydown_handler(
                     }));
                 }
             }
-            // --- View shortcuts (Ctrl+=/-, Ctrl+0, Ctrl+Alt+0, Ctrl+1)
-            // ---
-            // Per ZOOM_TOOL.md §Keyboard shortcuts and actions.
-            Key::Character(ref c) if (c == "=" || c == "+") && cmd => {
-                evt.prevent_default();
-                (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    let empty = serde_json::Map::new();
-                    crate::interpreter::renderer::dispatch_action(
-                        "zoom_in", &empty, st,
-                    );
-                }));
-            }
-            Key::Character(ref c) if (c == "-" || c == "_") && cmd => {
-                evt.prevent_default();
-                (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    let empty = serde_json::Map::new();
-                    crate::interpreter::renderer::dispatch_action(
-                        "zoom_out", &empty, st,
-                    );
-                }));
-            }
-            // Cmd+0 / Cmd+Alt+0 — fit active artboard / fit all
-            // artboards. macOS rewrites Option+0 to the degree
-            // sign "º", and other layouts produce other characters,
-            // so we can't just match on "0". Match by Code instead
-            // -- KeyCode 48 is the digit-0 row (always the same
-            // physical key regardless of modifiers / layout).
-            Key::Character(ref c) if (c == "0" || c == "º") && cmd => {
-                evt.prevent_default();
-                if mods.alt() {
-                    (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        let empty = serde_json::Map::new();
-                        crate::interpreter::renderer::dispatch_action(
-                            "fit_all_artboards", &empty, st,
-                        );
-                    }));
-                } else {
-                    (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                        let empty = serde_json::Map::new();
-                        crate::interpreter::renderer::dispatch_action(
-                            "fit_active_artboard", &empty, st,
-                        );
-                    }));
-                }
-            }
-            Key::Character(ref c) if c == "1" && cmd => {
-                evt.prevent_default();
-                (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    let empty = serde_json::Map::new();
-                    crate::interpreter::renderer::dispatch_action(
-                        "zoom_to_actual_size", &empty, st,
-                    );
-                }));
-            }
-            // --- Tool shortcuts ---
-            // The hardcoded per-tool arms were replaced by a single
-            // bundle-driven fallback at the end of this match (§5 rec 3):
-            // it normalizes the character + modifiers into a KeyChord and
-            // resolves it against the shared `shortcuts` table via
-            // `resolve_key`. Placing it at the END keeps the special-character
-            // arms above (Space, d/x/X) ahead of it. See the `Key::Character
-            // (ref c) if !cmd` arm below.
-            // --- Spacebar pass-through to Hand (HAND_TOOL.md
-            // §Spacebar pass-through) ---
-            // On Space-down, if Hand isn't already active, save the
-            // current tool to prior_tool_for_spacebar and switch to
-            // Hand. Suppressed when a text input has focus (handled
-            // earlier in this function via event_targets_input). The
-            // matching keyup is in make_keyup_handler.
-            Key::Character(ref c) if c == " " => {
-                (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    if st.active_tool == ToolKind::Hand { return; }
-                    if st.prior_tool_for_spacebar.is_some() { return; }
-                    st.prior_tool_for_spacebar = Some(st.active_tool);
-                    st.set_tool(ToolKind::Hand);
-                }));
-            }
+            // excised for O96: VIEWPORT S4: a chord
+            // excised for O96: VIEWPORT S4: a chord
+            // excised for O96: VIEWPORT S4: a chord
+            // excised for O96: VIEWPORT S4: a chord
+            // excised for O96: VIEWPORT S3
             Key::Escape | Key::Enter => {
                 (act.borrow_mut())(Box::new(|st: &mut AppState| {
                     let kind = st.active_tool;
@@ -716,14 +644,7 @@ pub(crate) fn make_keyup_handler(
         match key {
             Key::Character(ref c) if c == " " => {
                 (act.borrow_mut())(Box::new(|st: &mut AppState| {
-                    // Spacebar pass-through restore: if a prior tool
-                    // was saved on Space-down, restore it on
-                    // Space-up. Per HAND_TOOL.md §Spacebar
-                    // pass-through.
-                    if let Some(prior) = st.prior_tool_for_spacebar.take() {
-                        st.set_tool(prior);
-                        return;
-                    }
+                    // excised for O96: VIEWPORT S3
                     let kind = st.active_tool;
                     if let Some(tab) = st.tab_mut()
                         && let Some(tool) = tab.tools.get_mut(&kind) {

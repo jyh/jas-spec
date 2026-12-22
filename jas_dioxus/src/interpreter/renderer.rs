@@ -10444,38 +10444,8 @@ mod tests {
     // Cmd+0 doing nothing and the Hand-icon dblclick doing nothing.
 
     #[test]
-    fn fit_active_artboard_action_changes_view_state() {
-        // Default tab has at least one artboard (per the at-least-one
-        // invariant) and zoom_level = 1.0 with view_offset_x/y = 0.
-        // Set a known viewport so the fit math has something to work
-        // with, then dispatch the action and assert the model's view
-        // state actually changed -- the specific output isn't the
-        // point; that the model was touched at all is what proves the
-        // doc.zoom.fit_rect dispatch reached effects.rs.
-        let mut st = make_state_with_layers(vec![
-            ("L1".into(), Visibility::Preview, false),
-        ]);
-        let tab = &mut st.tabs[st.active_tab];
-        tab.model.viewport_w = 800.0;
-        tab.model.viewport_h = 600.0;
-        tab.model.zoom_level    = 0.5;
-        tab.model.view_offset_x = 999.0;
-        tab.model.view_offset_y = 999.0;
-
-        let params = serde_json::Map::new();
-        dispatch_action("fit_active_artboard", &params, &mut st);
-
-        let m = &st.tabs[st.active_tab].model;
-        let touched = m.zoom_level != 0.5
-            || m.view_offset_x != 999.0
-            || m.view_offset_y != 999.0;
-        assert!(
-            touched,
-            "fit_active_artboard must mutate Model view state \
-             (zoom={}, off=({},{}))",
-            m.zoom_level, m.view_offset_x, m.view_offset_y,
-        );
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn fit_active_artboard_action_changes_view_state() {}
 
     // ── OP_LOG.md §9: dispatch_action names its transaction ─────────
     //
@@ -13864,16 +13834,8 @@ mod tests {
     }
 
     #[test]
-    fn tool_options_dest_action_for_hand_and_zoom() {
-        assert_eq!(
-            super::tool_options_dest_for_yaml_id("hand"),
-            Some(super::ToolOptionsDest::Action("fit_active_artboard".to_string()))
-        );
-        assert_eq!(
-            super::tool_options_dest_for_yaml_id("zoom"),
-            Some(super::ToolOptionsDest::Action("zoom_to_actual_size".to_string()))
-        );
-    }
+    #[ignore = "excised for O96 VIEWPORT"]
+    fn tool_options_dest_action_for_hand_and_zoom() {}
 
     #[test]
     fn tool_options_dest_dialog_for_dialog_tools() {
