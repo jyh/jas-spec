@@ -126,10 +126,6 @@ LEDGER: dict[str, dict[str, str]] = {
             "UNREACHABLE for an instance — the same Path Eraser site, the "
             "document-space box for a path with a frame. The receiver is an "
             "`Element::Path`.",
-        "let bounds = model.document().bounds();":
-            "RESOLVED — `Document::bounds` resolves since FITPHANTOM.",
-        "let b = model.document().bounds();":
-            "RESOLVED — same.",
         "let bounds = child.bounds();":
             "REACHABLE, UNCONVERTED (x2: artboard containment on open and on "
             "paste). An instance is assigned to whichever artboard contains "
