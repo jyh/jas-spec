@@ -21,6 +21,103 @@ private func readFixture(_ path: String) -> String {
     return str
 }
 
+// MARK: - O96 VIEWPORT EXCISION: the shared corpora stay the gate
+
+/// THE ONE PREDICATE a shared corpus run in this target asks: does the case
+/// named `name` reach the excised VIEWPORT realisation (the `doc.zoom.*` and
+/// `doc.pan.apply` effects), all of which are empty until the feature is
+/// re-synthesised from its spec? A corpus test SKIPS the cases it matches and
+/// runs every other one, so the corpus keeps gating everything else; each
+/// corpus's `ViewportSubset` twin (disabled until synthesis) runs exactly the
+/// matched cases.
+///
+/// DERIVED, NOT GUESSED, twice, and the two lists are the same fourteen names:
+/// - by RUNNING the other active port's corpus with its effects empty and its
+///   predicate off: exactly these cases fail. This port's suite was not run
+///   when the list was written;
+/// - by READING: every case under `test_fixtures/` that carries an
+///   `expected_view`, beside its `view` seed (the identity view where it seeds
+///   none). These are the ones where a pinned field differs from the seed,
+///   which an empty effect leaves standing.
+/// Twelve of the thirteen cases of `actions/view_state.json`, and the one case
+/// of each of `gestures/hand_drag_pans.json` and
+/// `gestures/zoom_click_zooms_in.json`.
+/// `excisedViewportFixturesAreTheCasesThatMoveTheView` repeats the reading over
+/// the two corpora.
+///
+/// The thirteenth, `zoom_out_clamped_at_min_zoom`, pins the view it seeds, so
+/// it runs in the gate and passes with the effects empty: until synthesis it
+/// witnesses nothing.
+func excisedViewportFixture(_ name: String) -> Bool {
+    let names: Set<String> = [
+        // actions/view_state.json
+        "zoom_in_explicit_anchor", "zoom_out_explicit_anchor",
+        "zoom_in_clamped_at_max_zoom", "zoom_in_twice_moving_anchor",
+        "fit_in_window_from_wrong_view", "fit_all_artboards_from_wrong_view",
+        "fit_active_artboard_from_wrong_view",
+        "zoom_in_default_anchor", "zoom_out_default_anchor",
+        "zoom_in_default_anchor_unmeasured_viewport",
+        "zoom_to_actual_size_recentres", "zoom_to_actual_size_unmeasured_viewport",
+        // gestures/
+        "hand_drag_pans", "zoom_click_zooms_in",
+    ]
+    return names.contains(name)
+}
+
+/// Which half of a shared corpus a run takes: the gate (every case the
+/// predicate does not match) or the viewport subset (its `ViewportSubset`
+/// twin, disabled until synthesis).
+private enum ViewportHalf: String {
+    case nonViewport, viewportSubset
+
+    /// Whether this half runs the case named `name`.
+    func takes(_ name: String) -> Bool {
+        excisedViewportFixture(name) == (self == .viewportSubset)
+    }
+
+    /// The count check every corpus run ends on. `population` is the names of
+    /// every case the corpus holds; the predicate's matches among them are the
+    /// count the gate must have skipped (and the twin must have run). A half
+    /// that ran nothing fails: no vacuous loops.
+    func expectCounts(_ corpus: String, _ population: [String], ran: Int, skipped: Int) {
+        let matched = population.filter(excisedViewportFixture).count
+        let (wantRan, wantSkipped) = self == .nonViewport
+            ? (population.count - matched, matched) : (matched, population.count - matched)
+        print("O96 \(corpus) [\(rawValue)]: ran \(ran), skipped \(skipped) of \(population.count)")
+        #expect(skipped == wantSkipped,
+                "\(corpus): the \(rawValue) half skipped \(skipped) case(s); the predicate matches \(matched) of \(population.count)")
+        #expect(ran == wantRan, "\(corpus): the \(rawValue) half ran \(ran) case(s), want \(wantRan)")
+        #expect(ran > 0, "\(corpus): the \(rawValue) half ran nothing, so it gates nothing")
+    }
+}
+
+/// Every case of a corpus: the array each of `fixtures` holds under `dir`.
+private func corpusCases(_ dir: String, _ fixtures: [String]) throws -> [[String: Any]] {
+    try fixtures.flatMap { fixture in
+        try JSONSerialization.jsonObject(
+            with: Data(readFixture("\(dir)/\(fixture)").utf8)) as! [[String: Any]]
+    }
+}
+
+/// The predicate's own derivation, repeated: it matches a case exactly when the
+/// case's `expected_view` differs from the view it starts at.
+@Test func excisedViewportFixturesAreTheCasesThatMoveTheView() throws {
+    var moved = 0
+    for tc in try corpusCases("gestures", gestureFixtures) + corpusCases("actions", actionFixtures) {
+        let name = tc["name"] as! String
+        let start = Model()
+        seedCaseView(start, tc)
+        let seed = ["zoom_level": start.zoomLevel,
+                    "view_offset_x": start.viewOffsetX, "view_offset_y": start.viewOffsetY]
+        let want = tc["expected_view"] as? [String: NSNumber] ?? [:]
+        let moves = want.contains { seed[$0.key] != $0.value.doubleValue }
+        #expect(excisedViewportFixture(name) == moves,
+                "case '\(name)': the predicate says \(excisedViewportFixture(name)), its expected view says \(moves)")
+        if moves { moved += 1 }
+    }
+    #expect(moved > 0, "no case moves the view, so the predicate is checked against nothing")
+}
+
 /// Run a single SVG parse-equivalence test:
 /// 1. Read the SVG file.
 /// 2. Parse it into a Document.
@@ -4940,14 +5037,29 @@ private func assertGestureTest(_ tc: [String: Any]) {
 /// events through this app's CanvasTool seam and assert the resulting document
 /// serializes byte-identically to the Rust-authored golden.
 @Test func gestureCorpus() throws {
+    try gestureCorpusRun(.nonViewport)
+}
+
+/// The viewport cases of `gestureCorpus` (O96 VIEWPORT).
+@Test(.disabled("excised for O96 VIEWPORT: re-enable after synthesis"))
+func gestureCorpusViewportSubset() throws {
+    try gestureCorpusRun(.viewportSubset)
+}
+
+private func gestureCorpusRun(_ half: ViewportHalf) throws {
+    var (ran, skipped) = (0, 0)
     for fixture in gestureFixtures {
         let json = readFixture("gestures/\(fixture)")
         let data = json.data(using: .utf8)!
         let tests = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
         for tc in tests {
+            guard half.takes(tc["name"] as! String) else { skipped += 1; continue }
             assertGestureTest(tc)
+            ran += 1
         }
     }
+    half.expectCounts("gestureCorpus", try corpusCases("gestures", gestureFixtures).map { $0["name"] as! String },
+                      ran: ran, skipped: skipped)
 }
 
 // MARK: - The copy payload (Edit > Copy, Ctrl+C)
@@ -6641,14 +6753,29 @@ private let seedFloor = 20
 /// sequence through this app's production action-dispatch seam and assert the
 /// resulting document serializes byte-identically to the Rust-authored golden.
 @Test func actionCorpus() throws {
+    try actionCorpusRun(.nonViewport)
+}
+
+/// The viewport cases of `actionCorpus` (O96 VIEWPORT).
+@Test(.disabled("excised for O96 VIEWPORT: re-enable after synthesis"))
+func actionCorpusViewportSubset() throws {
+    try actionCorpusRun(.viewportSubset)
+}
+
+private func actionCorpusRun(_ half: ViewportHalf) throws {
+    var (ran, skipped) = (0, 0)
     for fixture in actionFixtures {
         let json = readFixture("actions/\(fixture)")
         let data = json.data(using: .utf8)!
         let tests = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
         for tc in tests {
+            guard half.takes(tc["name"] as! String) else { skipped += 1; continue }
             assertActionTest(tc)
+            ran += 1
         }
     }
+    half.expectCounts("actionCorpus", try corpusCases("actions", actionFixtures).map { $0["name"] as! String },
+                      ran: ran, skipped: skipped)
 }
 
 // MARK: - Key-resolution corpus (TESTING_STRATEGY.md §5 rec 3)

@@ -1457,279 +1457,31 @@ private func magicWandStateDefaults(_ store: StateStore) {
 
 // MARK: - doc.zoom.* and doc.pan.apply
 
-/// doc.zoom.set anchors at the VIEWPORT CENTRE (RULED 2026-07-27,
-/// transcripts/ZOOM_TOOL.md "zoom_to_actual_size RECENTRES"; mirrors Rust's
-/// `test_doc_zoom_set_anchors_at_viewport_center`).
-///
-/// This test used to assert "pan unchanged" and passed, because that is what the
-/// spec said in four places and what the effect did. The requirement underneath
-/// that wording is that the artist keeps looking at the same thing, and holding
-/// view_offset — the DOC ORIGIN's screen position — fixed while the zoom factor
-/// changes by 4x does the opposite: the visible region quadruples around that
-/// point and the artwork walks off the canvas. So the assertion is now the
-/// invariant itself rather than a field's stillness.
-@Test func docZoomSetAnchorsAtViewportCentre() {
-    let model = Model()
-    model.viewportW = 800.0
-    model.viewportH = 600.0
-    model.zoomLevel = 4.0
-    // Off-centre pan, so a port that left it alone would be caught.
-    model.viewOffsetX = 94.0
-    model.viewOffsetY = -96.0
-    let docUnderCentreBefore = ((400.0 - 94.0) / 4.0,      // 76.5
-                                (300.0 - (-96.0)) / 4.0)   // 99.0
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.set": ["level": "1.0"]]],
-               ctx: [:], store: store, platformEffects: effects)
-    #expect(model.zoomLevel == 1.0)
-    let docUnderCentreAfter = ((400.0 - model.viewOffsetX) / model.zoomLevel,
-                               (300.0 - model.viewOffsetY) / model.zoomLevel)
-    #expect(abs(docUnderCentreBefore.0 - docUnderCentreAfter.0) < 0.01)
-    #expect(abs(docUnderCentreBefore.1 - docUnderCentreAfter.1) < 0.01)
-    // The concrete triple that invariant implies, so a regression reads as a
-    // number and not only as a broken relation.
-    #expect(model.viewOffsetX == 400.0 - 76.5)
-    #expect(model.viewOffsetY == 300.0 - 99.0)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomSetAnchorsAtViewportCentre() {}
 
-/// The fallback: with the viewport unmeasured there is no centre to anchor on,
-/// so doc.zoom.set writes the level and leaves the pan literally unchanged.
-@Test func docZoomSetLeavesPanAloneWhenViewportUnmeasured() {
-    let model = Model()
-    model.viewportW = 0.0
-    model.viewportH = 0.0
-    model.zoomLevel = 2.5
-    model.viewOffsetX = 100.0
-    model.viewOffsetY = 50.0
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.set": ["level": "1.0"]]],
-               ctx: [:], store: store, platformEffects: effects)
-    #expect(model.zoomLevel == 1.0)
-    #expect(model.viewOffsetX == 100.0)
-    #expect(model.viewOffsetY == 50.0)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomSetLeavesPanAloneWhenViewportUnmeasured() {}
 
-@Test func docZoomSetClampsToMinMax() {
-    let model = Model()
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.set": ["level": "1000.0"]]],
-               ctx: [:], store: store, platformEffects: effects)
-    // Default max_zoom 64.0 from preferences.yaml.
-    #expect(model.zoomLevel == 64.0)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomSetClampsToMinMax() {}
 
-@Test func docZoomSetFull() {
-    let model = Model()
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.set_full": [
-        "zoom":     "2.0",
-        "offset_x": "150.0",
-        "offset_y": "75.0",
-    ]]], ctx: [:], store: store, platformEffects: effects)
-    #expect(model.zoomLevel == 2.0)
-    #expect(model.viewOffsetX == 150.0)
-    #expect(model.viewOffsetY == 75.0)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomSetFull() {}
 
-@Test func docZoomApplyAnchorsAtCursor() {
-    // Anchor invariant: doc point (200, 150) at screen (200, 150)
-    // before should be at screen (200, 150) after a 2x zoom from
-    // identity. screen = offset + zoom * doc; doc was 200/1 = 200,
-    // offset_new = 200 - 200*2 = -200.
-    let model = Model()
-    model.zoomLevel = 1.0
-    model.viewOffsetX = 0.0
-    model.viewOffsetY = 0.0
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.apply": [
-        "factor":   "2.0",
-        "anchor_x": "200",
-        "anchor_y": "150",
-    ]]], ctx: [:], store: store, platformEffects: effects)
-    #expect(model.zoomLevel == 2.0)
-    #expect(model.viewOffsetX == -200.0)
-    #expect(model.viewOffsetY == -150.0)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomApplyAnchorsAtCursor() {}
 
-/// The -1 sentinel means the VIEWPORT CENTRE (RULED 2026-07-27,
-/// transcripts/ZOOM_TOOL.md "the DEFAULT ZOOM ANCHOR is the viewport centre").
-/// This effect used to have no viewport-centre branch at all: `anchorXRaw < 0`
-/// fell through to the doc origin's screen position, and the `viewportW` the
-/// Model carries was never read. Mirrors Rust's doc.zoom.apply arm.
-@Test func docZoomApplyDefaultAnchorIsViewportCentre() {
-    let model = Model()
-    model.viewportW = 800.0
-    model.viewportH = 600.0
-    model.zoomLevel = 2.0
-    model.viewOffsetX = -100.0
-    model.viewOffsetY = -50.0
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.apply": [
-        "factor":   "1.2",
-        "anchor_x": "-1",
-        "anchor_y": "-1",
-    ]]], ctx: [:], store: store, platformEffects: effects)
-    // ax=400 ay=300 ; doc_ax=250 doc_ay=175 ; z=2.4
-    // px = 400 - 250*2.4 = -200 ; py = 300 - 175*2.4 = -120
-    #expect(model.zoomLevel == 2.4)
-    #expect(model.viewOffsetX == -200.0)
-    #expect(model.viewOffsetY == -120.0)
-    // Anchoring at the doc origin's screen position instead would land at
-    // (-120, -60) — the value this port produced before the ruling.
-    #expect(model.viewOffsetX != -120.0)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomApplyDefaultAnchorIsViewportCentre() {}
 
-/// The fallback for the -1 sentinel: with the viewport unmeasured, the anchor is
-/// the doc origin's screen position and the pan does not move.
-@Test func docZoomApplyDefaultAnchorFallsBackWhenViewportUnmeasured() {
-    let model = Model()
-    model.viewportW = 0.0
-    model.viewportH = 0.0
-    model.zoomLevel = 2.0
-    model.viewOffsetX = -100.0
-    model.viewOffsetY = -50.0
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.apply": [
-        "factor":   "1.2",
-        "anchor_x": "-1",
-        "anchor_y": "-1",
-    ]]], ctx: [:], store: store, platformEffects: effects)
-    #expect(model.zoomLevel == 2.4)
-    #expect(model.viewOffsetX == -100.0)
-    #expect(model.viewOffsetY == -50.0)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomApplyDefaultAnchorFallsBackWhenViewportUnmeasured() {}
 
-@Test func docZoomApplyClampsAtMax() {
-    let model = Model()
-    model.zoomLevel = 32.0
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.apply": [
-        "factor":   "10.0",
-        "anchor_x": "100",
-        "anchor_y": "100",
-    ]]], ctx: [:], store: store, platformEffects: effects)
-    // Clamped to 64.0 (default max_zoom).
-    #expect(model.zoomLevel == 64.0)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomApplyClampsAtMax() {}
 
-@Test func docPanApplyTranslatesByDragDelta() {
-    let model = Model()
-    let initialZoom = model.zoomLevel
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.pan.apply": [
-        "press_x":      "100",
-        "press_y":      "50",
-        "cursor_x":     "150",
-        "cursor_y":     "120",
-        "initial_offx": "0",
-        "initial_offy": "0",
-    ]]], ctx: [:], store: store, platformEffects: effects)
-    // delta = (50, 70); initial = (0, 0); result = (50, 70).
-    #expect(model.viewOffsetX == 50.0)
-    #expect(model.viewOffsetY == 70.0)
-    // Zoom unchanged.
-    #expect(model.zoomLevel == initialZoom)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docPanApplyTranslatesByDragDelta() {}
 
-@Test func docPanApplyIsIdempotent() {
-    // Calling twice with the same press / cursor / initial values
-    // gives the same result — the effect uses cumulative delta from
-    // press, not per-event delta.
-    let model = Model()
-    model.viewOffsetX = 0.0
-    model.viewOffsetY = 0.0
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    let effectList: [[String: Any]] = [["doc.pan.apply": [
-        "press_x":      "100",
-        "press_y":      "50",
-        "cursor_x":     "150",
-        "cursor_y":     "120",
-        "initial_offx": "0",
-        "initial_offy": "0",
-    ]]]
-    runEffects(effectList, ctx: [:], store: store, platformEffects: effects)
-    let afterFirst = (model.viewOffsetX, model.viewOffsetY)
-    runEffects(effectList, ctx: [:], store: store, platformEffects: effects)
-    let afterSecond = (model.viewOffsetX, model.viewOffsetY)
-    #expect(afterFirst == afterSecond)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docPanApplyIsIdempotent() {}
 
-@Test func docZoomFitRectCentersAndScales() {
-    // 200x100 rect at (0, 0) in 800x600 viewport with 20px padding.
-    // Zoom = min(760/200, 560/100) = 3.8.
-    // Rect center (100, 50) at zoom 3.8 → screen (380, 190).
-    // Viewport center (400, 300). offset = (400-380, 300-190) = (20, 110).
-    let model = Model()
-    model.viewportW = 800
-    model.viewportH = 600
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.fit_rect": [
-        "rect_x":  "0", "rect_y":  "0",
-        "rect_w":  "200", "rect_h": "100",
-        "padding": "20",
-    ]]], ctx: [:], store: store, platformEffects: effects)
-    #expect(abs(model.zoomLevel - 3.8) < 1e-9)
-    #expect(abs(model.viewOffsetX - 20.0) < 1e-9)
-    #expect(abs(model.viewOffsetY - 110.0) < 1e-9)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomFitRectCentersAndScales() {}
 
-@Test func docZoomFitMarqueeBelowThresholdIsNoop() {
-    let model = Model()
-    let initialZoom = model.zoomLevel
-    let initialOffX = model.viewOffsetX
-    let initialOffY = model.viewOffsetY
-    model.viewportW = 800
-    model.viewportH = 600
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.fit_marquee": [
-        "press_x":  "100", "press_y": "100",
-        "cursor_x": "105", "cursor_y": "150",  // 5x50, below threshold
-    ]]], ctx: [:], store: store, platformEffects: effects)
-    #expect(model.zoomLevel == initialZoom)
-    #expect(model.viewOffsetX == initialOffX)
-    #expect(model.viewOffsetY == initialOffY)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomFitMarqueeBelowThresholdIsNoop() {}
 
-@Test func docZoomFitAllArtboardsUnionsRectangles() {
-    // Two artboards: A at (0, 0, 100, 100), B at (200, 50, 100, 100).
-    // Union: (0, 0, 300, 150). Fit into 600x300 viewport with padding 0.
-    // Zoom = min(600/300, 300/150) = 2.0.
-    let abA = Artboard(id: "a", name: "A", x: 0, y: 0,
-                       width: 100, height: 100,
-                       fill: .transparent,
-                       showCenterMark: false, showCrossHairs: false,
-                       showVideoSafeAreas: false,
-                       videoRulerPixelAspectRatio: 1.0)
-    let abB = Artboard(id: "b", name: "B", x: 200, y: 50,
-                       width: 100, height: 100,
-                       fill: .transparent,
-                       showCenterMark: false, showCrossHairs: false,
-                       showVideoSafeAreas: false,
-                       videoRulerPixelAspectRatio: 1.0)
-    let doc = Document(layers: [Layer(children: [])],
-                       selectedLayer: 0, selection: [],
-                       artboards: [abA, abB])
-    let model = Model(document: doc)
-    model.viewportW = 600
-    model.viewportH = 300
-    let store = StateStore()
-    let effects = buildYamlToolEffects(model: model)
-    runEffects([["doc.zoom.fit_all_artboards": ["padding": "0"]]],
-               ctx: [:], store: store, platformEffects: effects)
-    #expect(abs(model.zoomLevel - 2.0) < 1e-9)
-}
+@Test(.disabled("excised for O96 VIEWPORT")) func docZoomFitAllArtboardsUnionsRectangles() {}
 
 // MARK: - doc.artboard.* effects (ARTBOARD_TOOL.md)
 
