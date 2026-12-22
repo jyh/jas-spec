@@ -115,7 +115,8 @@ changes since that commit are:
   ([#9](https://github.com/jyh/jas-spec/pull/9),
   [#14](https://github.com/jyh/jas-spec/pull/14),
   [#15](https://github.com/jyh/jas-spec/pull/15)) and parts of its later YAML
-  ([#3](https://github.com/jyh/jas-spec/pull/3),
+  ([#3](https://github.com/jyh/jas-spec/pull/3), which also declares
+  `move_elements` for this experiment, and
   [#7](https://github.com/jyh/jas-spec/pull/7));
 - the repository's checks on commits and text, and one check of the Layers type
   filter that is skipped here ([#1](https://github.com/jyh/jas-spec/pull/1));
