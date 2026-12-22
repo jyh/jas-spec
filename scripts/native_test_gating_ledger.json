@@ -128,6 +128,11 @@
       "reason": "THE GESTURE CONFORMANCE CORPUS. Pure fixture replay against pinned goldens -- it drives no frontend of its own.",
       "blocked_by": "crate::recorder::replay::run_gesture_case, via run_gesture_model. replay.rs is NATIVE as of 2026-07-31; run_gesture_case itself is function-gated because it drives tools::tool::CanvasTool. It comes home with the `tools` split, not before."
     },
+    "jas_dioxus/src/cross_language_test.rs::gesture_corpus_viewport_subset": {
+      "kind": "debt",
+      "reason": "O96 VIEWPORT's twin of `gesture_corpus` (the excision's viewport subset, #[ignore]d until synthesis): it runs the same `O96Half::run_each` over `assert_gesture_test` as its original, gated with it.",
+      "blocked_by": "`assert_gesture_test` and `O96Half`, web-gated with their original, so whatever blocks `gesture_corpus` blocks this. MEASURED 2026-12-22 on jas-spec 0d7c85d52 by ungating the two viewport twins alone: a native `--tests` check gives exactly two errors for it, E0425 `cannot find value assert_gesture_test` and E0433 `undeclared type O96Half`."
+    },
     "jas_dioxus/src/cross_language_test.rs::generate_gesture_expected": {
       "kind": "debt",
       "reason": "The #[ignore]d bootstrap generator for the gesture goldens; shares run_gesture_model with the corpus test above.",
@@ -162,6 +167,11 @@
       "kind": "debt",
       "reason": "THE ACTION CONFORMANCE CORPUS.",
       "blocked_by": "crate::workspace::app_state, via run_action_case. Predicted before the recorder split that this one would not come home with it, and confirmed after: the recorder split landed 2026-07-31 and this still needs the app shell."
+    },
+    "jas_dioxus/src/cross_language_test.rs::action_corpus_viewport_subset": {
+      "kind": "debt",
+      "reason": "O96 VIEWPORT's twin of `action_corpus` (the excision's viewport subset, #[ignore]d until synthesis): it runs the same `O96Half::run_each` over `assert_action_test` as its original, gated with it.",
+      "blocked_by": "`assert_action_test` and `O96Half`, web-gated with their original, so whatever blocks `action_corpus` blocks this. MEASURED 2026-12-22 on jas-spec 0d7c85d52 by ungating the two viewport twins alone: a native `--tests` check gives exactly two errors for it, E0425 `cannot find value assert_action_test` and E0433 `undeclared type O96Half`."
     },
     "jas_dioxus/src/cross_language_test.rs::generate_action_expected": {
       "kind": "debt",
