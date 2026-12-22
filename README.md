@@ -21,7 +21,7 @@ State on 22 December 2026. Dates are UTC.
 |---|---|---|---|
 | Layers panel tree, in the Swift (Mac) app | commit [`4c5ae8211`](https://github.com/jyh/jas-spec/commit/4c5ae8211), 1 November | the tree, [#2](https://github.com/jyh/jas-spec/pull/2), merged 15 November; renaming, search, drag and drop, [#5](https://github.com/jyh/jas-spec/pull/5), 16 November; menus and isolation mode, [#7](https://github.com/jyh/jas-spec/pull/7), 16 November; previews and breadcrumb, [#16](https://github.com/jyh/jas-spec/pull/16), 22 November | on `main` |
 | Boolean operations, in the Rust and Swift apps | in [#23](https://github.com/jyh/jas-spec/pull/23), 30 November | in [#23](https://github.com/jyh/jas-spec/pull/23), four passes, 2 to 8 December | open draft, not merged |
-| Viewport (zoom, pan and fit), in the Rust and Swift apps | in [#41](https://github.com/jyh/jas-spec/pull/41), 22 December | not yet | open draft, a measurement and not for merge |
+| Viewport (zoom, pan and fit), in the Rust and Swift apps | in [#41](https://github.com/jyh/jas-spec/pull/41), 22 December | not yet | a measurement, closed without a merge; the code without the feature is on the branch [`spec/viewport-excised`](https://github.com/jyh/jas-spec/tree/spec/viewport-excised) |
 
 The Rust app keeps jas's own Layers panel. The Layers work added two pieces of
 Rust, each written by an agent from a specification: `move_elements`, the
