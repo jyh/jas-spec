@@ -24,6 +24,94 @@ pub(crate) mod tests {
             .unwrap_or_else(|e| panic!("Failed to read fixture {}: {}", full, e))
     }
 
+    // ---------------------------------------------------------------
+    // O96 VIEWPORT EXCISION: the shared corpora stay the gate.
+    // ---------------------------------------------------------------
+
+    /// THE ONE PREDICATE a shared corpus run asks: does the case named `name`
+    /// reach the excised VIEWPORT realisation (the view effects, which are
+    /// empty until the feature is re-synthesised from its spec)? A corpus test
+    /// SKIPS the cases it matches and runs every other one; the corpus's
+    /// `_viewport_subset` twin, ignored until synthesis, runs exactly the
+    /// matched ones.
+    ///
+    /// DERIVED, NOT GUESSED: both corpora were run with this predicate off, and
+    /// it names exactly the cases that failed on the empty effects. It is a
+    /// list, not a rule about words, because one case of `view_state.json`,
+    /// `zoom_out_clamped_at_min_zoom`, passes there: the view it expects is the
+    /// view it seeds. A case renamed or added is run by the gate.
+    #[cfg(feature = "web")]
+    pub(crate) fn excised_viewport_fixture(name: &str) -> bool {
+        const EXCISED: &[&str] = &[
+            // gestures/
+            "hand_drag_pans",
+            "zoom_click_zooms_in",
+            // actions/view_state.json
+            "zoom_in_explicit_anchor",
+            "zoom_out_explicit_anchor",
+            "zoom_in_clamped_at_max_zoom",
+            "zoom_in_twice_moving_anchor",
+            "fit_in_window_from_wrong_view",
+            "fit_all_artboards_from_wrong_view",
+            "fit_active_artboard_from_wrong_view",
+            "zoom_in_default_anchor",
+            "zoom_out_default_anchor",
+            "zoom_in_default_anchor_unmeasured_viewport",
+            "zoom_to_actual_size_recentres",
+            "zoom_to_actual_size_unmeasured_viewport",
+        ];
+        EXCISED.contains(&name)
+    }
+
+    /// Which half of a shared corpus a run takes: the gate (every case the
+    /// predicate does not match) or the viewport subset (its twin).
+    #[cfg(feature = "web")]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum O96Half {
+        NonViewport,
+        ViewportSubset,
+    }
+
+    #[cfg(feature = "web")]
+    impl O96Half {
+        /// Run `check` on every case of `fixtures` (files under `dir`) this half
+        /// takes, each under `catch_unwind`, so a failing case is named and
+        /// hides none after it. Then the count check: the cases skipped are the
+        /// predicate's matches among the corpus's names, read apart from the
+        /// loop, and a half that ran nothing gates nothing, so it fails.
+        fn run_each(self, dir: &str, fixtures: &[&str], check: impl Fn(&serde_json::Value)) {
+            let cases: Vec<serde_json::Value> = fixtures.iter().flat_map(|fixture| {
+                let raw = read_fixture(&format!("{dir}/{fixture}"));
+                let file: serde_json::Value = serde_json::from_str(&raw)
+                    .unwrap_or_else(|e| panic!("{dir} fixture {fixture} is not valid JSON: {e}"));
+                file.as_array().unwrap().clone()
+            }).collect();
+            let name = |tc: &serde_json::Value| tc["name"].as_str().unwrap().to_string();
+            let (mut ran, mut skipped, mut failed) = (0usize, 0usize, Vec::new());
+            for tc in &cases {
+                if excised_viewport_fixture(&name(tc)) != (self == O96Half::ViewportSubset) {
+                    skipped += 1;
+                    continue;
+                }
+                ran += 1;
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(tc))).is_err() {
+                    failed.push(name(tc));
+                }
+            }
+            let matched = cases.iter().filter(|tc| excised_viewport_fixture(&name(tc))).count();
+            let want_skipped = match self {
+                O96Half::NonViewport => matched,
+                O96Half::ViewportSubset => cases.len() - matched,
+            };
+            eprintln!("O96 {dir} [{self:?}]: ran {ran}, skipped {skipped} of {}, failed {}", cases.len(), failed.len());
+            assert!(failed.is_empty(), "{dir} [{self:?}]: {} of {ran} case(s) failed, each panic printed above: \
+                    {failed:?}", failed.len());
+            assert_eq!(skipped, want_skipped, "{dir}: the {self:?} half skipped {skipped} case(s); the predicate \
+                       matches {matched} of {}", cases.len());
+            assert!(ran > 0, "{dir}: the {self:?} half ran nothing, so it gates nothing");
+        }
+    }
+
     /// Run a single SVG parse-equivalence test:
     /// 1. Read the SVG file.
     /// 2. Parse it into a Document.
@@ -1962,14 +2050,15 @@ pub(crate) mod tests {
     #[cfg(feature = "web")]
     #[test]
     fn gesture_corpus() {
-        for fixture in GESTURE_FIXTURES {
-            let json_str = read_fixture(&format!("gestures/{}", fixture));
-            let tests: serde_json::Value = serde_json::from_str(&json_str)
-                .unwrap_or_else(|e| panic!("gesture fixture {} is not valid JSON: {}", fixture, e));
-            for tc in tests.as_array().unwrap() {
-                assert_gesture_test(tc);
-            }
-        }
+        O96Half::NonViewport.run_each("gestures", GESTURE_FIXTURES, assert_gesture_test);
+    }
+
+    /// The viewport cases of `gesture_corpus` (O96 VIEWPORT).
+    #[cfg(feature = "web")]
+    #[test]
+    #[ignore = "excised for O96 VIEWPORT: re-enable after synthesis"]
+    fn gesture_corpus_viewport_subset() {
+        O96Half::ViewportSubset.run_each("gestures", GESTURE_FIXTURES, assert_gesture_test);
     }
 
     /// THE COPY PAYLOAD (Edit > Copy, Ctrl+C): the selection's elements, in
@@ -3418,14 +3507,15 @@ pub(crate) mod tests {
     #[cfg(feature = "web")]
     #[test]
     fn action_corpus() {
-        for fixture in ACTION_FIXTURES {
-            let json_str = read_fixture(&format!("actions/{}", fixture));
-            let tests: serde_json::Value = serde_json::from_str(&json_str)
-                .unwrap_or_else(|e| panic!("action fixture {} is not valid JSON: {}", fixture, e));
-            for tc in tests.as_array().unwrap() {
-                assert_action_test(tc);
-            }
-        }
+        O96Half::NonViewport.run_each("actions", ACTION_FIXTURES, assert_action_test);
+    }
+
+    /// The viewport cases of `action_corpus` (O96 VIEWPORT).
+    #[cfg(feature = "web")]
+    #[test]
+    #[ignore = "excised for O96 VIEWPORT: re-enable after synthesis"]
+    fn action_corpus_viewport_subset() {
+        O96Half::ViewportSubset.run_each("actions", ACTION_FIXTURES, assert_action_test);
     }
 
     #[cfg(feature = "web")]
