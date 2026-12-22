@@ -335,8 +335,7 @@ impl Document {
         out
     }
 
-    /// Return the bounding box of all layers combined — what `Fit in Window`
-    /// frames.
+    /// Return the bounding box of all layers combined.
     ///
     /// RESOLVED, because a symbol instance measures its TARGET's geometry: the
     /// resolver-less `Element::bounds` answers `(0,0,0,0)` for reference,

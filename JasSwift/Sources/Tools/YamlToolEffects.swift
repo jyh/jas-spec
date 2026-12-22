@@ -3563,36 +3563,6 @@ public enum ViewportPrefOverride {
     @TaskLocal public static var values: [String: Double] = [:]
 }
 
-/// Document bounding box: union of all top-level layer bounds.
-/// Returns (0, 0, 0, 0) for an empty document.
-/// Mirrors Document::bounds() in Rust.
-///
-/// RESOLVED, because a symbol instance measures its TARGET's geometry: the
-/// resolver-less `Element.bounds` answers a zero box at the ORIGIN for
-/// reference, recorded and generated kinds, so a document whose artwork is
-/// instances used to fold a phantom point at the origin into the box (and a
-/// document of nothing BUT instances answered a zero box there). An element that
-/// resolves to nothing — a dangling reference — contributes nothing rather
-/// than the origin.
-internal func documentBounds(_ doc: Document) -> (x: Double, y: Double, w: Double, h: Double) {
-    if doc.layers.isEmpty {
-        return (0, 0, 0, 0)
-    }
-    let resolver = IdIndexResolver(index: rebuildIdIndex(doc))
-    var acc: BBox?
-    for layer in doc.layers {
-        guard let b = resolvedBoundsWith(.layer(layer), resolver, { $0.bounds })
-        else { continue }
-        guard let a = acc else { acc = b; continue }
-        let minX = min(a.x, b.x), minY = min(a.y, b.y)
-        let maxX = max(a.x + a.width, b.x + b.width)
-        let maxY = max(a.y + a.height, b.y + b.height)
-        acc = (x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
-    guard let b = acc else { return (0, 0, 0, 0) }
-    return (Double(b.x), Double(b.y), Double(b.width), Double(b.height))
-}
-
 private func evalBool(_ arg: Any?, store: StateStore, ctx: [String: Any]) -> Bool {
     if arg == nil { return false }
     if let b = arg as? Bool { return b }

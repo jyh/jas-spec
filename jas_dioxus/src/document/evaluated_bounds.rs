@@ -329,7 +329,7 @@ mod tests {
         );
     }
 
-    /// FITPHANTOM: what `Fit in Window` actually sees. The document holds ONE
+    /// The document's bounds, with an instance in it. The document holds ONE
     /// symbol instance whose master is a rect at (5,7,10,20) — so the artwork
     /// occupies exactly that box and nothing is anywhere near the origin.
     #[test]
@@ -339,8 +339,8 @@ mod tests {
         assert_eq!(
             (x, y, w, h),
             (5.0, 7.0, 10.0, 20.0),
-            "Fit in Window frames the ARTWORK; a live element that answers \
-             (0,0,0,0) drags the frame back to the origin"
+            "the bounds are the ARTWORK's; a live element that answers \
+             (0,0,0,0) drags them back to the origin"
         );
     }
 
