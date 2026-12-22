@@ -270,13 +270,10 @@ impl YamlTool {
     /// the event is not declared on the spec.
     /// Build the `$active_document` scope dict for tool dispatch.
     ///
-    /// Tools (notably Hand and Zoom) read view-state via
-    /// `active_document.view_offset_x` / `view_offset_y` /
-    /// `zoom_level` to capture pre-drag baselines. Without this
-    /// the dispatch ctx has no `active_document` namespace and
-    /// those references resolve to Null → 0.0, so the very first
-    /// pan/zoom drag jumps from offset 0 instead of the current
-    /// view position.
+    /// Tools read view-state via `active_document.view_offset_x` /
+    /// `view_offset_y` / `zoom_level`. Without this the dispatch ctx
+    /// has no `active_document` namespace and those references resolve
+    /// to Null → 0.0.
     ///
     /// `selection_orphan_count` is the reference-aware delete's question: a
     /// tool that dispatches `delete_selection` (the Artboard tool's Delete)
@@ -302,14 +299,11 @@ impl YamlTool {
         if handler.is_empty() {
             return;
         }
-        // Tools can `dispatch:` workspace actions from their handlers
-        // (e.g. zoom.yaml's on_mouseup fires `dispatch: { action:
-        // zoom_in, params: {...} }` for click-to-zoom). Without the
-        // actions catalog AND preferences in the eval ctx, those
-        // dispatches silently no-op (or, worse, evaluate
-        // `preferences.viewport.zoom_step` to Null/0.0 inside
-        // doc.zoom.apply and clamp the model to min_zoom). Loading
-        // here is cheap (Workspace::load() hits a OnceLock cache).
+        // Tools can `dispatch:` workspace actions from their handlers.
+        // Without the actions catalog AND preferences in the eval ctx,
+        // those dispatches silently no-op (or, worse, evaluate a
+        // `preferences.*` reference to Null). Loading here is cheap
+        // (Workspace::load() hits a OnceLock cache).
         let workspace = crate::interpreter::workspace::Workspace::load();
         let actions = workspace.as_ref().map(|ws| ws.actions());
         let preferences = crate::interpreter::preferences::current();
@@ -804,9 +798,6 @@ pub(crate) fn parse_style(s: &str) -> OverlayStyle {
     style
 }
 
-/// Marquee zoom rectangle: thin dashed stroke between (x1, y1) and
-/// (x2, y2). Used by the Zoom tool's drag overlay when scrubby_zoom
-/// is off. Per ZOOM_TOOL.md §Drag — marquee zoom.
 /// Draw the 8 resize handles on the single panel-selected artboard
 /// per ARTBOARD_TOOL.md §Drag-to-resize. Handles render as 8 px
 /// screen-space squares (white fill, blue border) at the four
@@ -5911,83 +5902,6 @@ mod tests {
             (w - 100.0).abs() < 0.5 && (h - 40.0).abs() < 0.5,
             "bbox must stay 100x40 after an escaped shear, got {w}x{h}",
         );
-    }
-
-    // ── Zoom / Hand tools — VIEWPORT gesture-seam parity ───────────
-    //
-    // The REFERENCE seam tests for the Zoom and Hand VIEWPORT tools.
-    // Unlike the transform tools (Scale/Rotate/Shear) these do NOT
-    // mutate the document — they change VIEW STATE only:
-    //   model.zoom_level, model.view_offset_x, model.view_offset_y.
-    // So the load-bearing assertions are on those three fields, read
-    // back directly off the model after driving the live YamlTool
-    // event seam (on_press / on_move / on_release / on_key_event),
-    // never poking handlers. The document must stay byte-identical and
-    // can_undo must stay false: a view change is not a journaled edit.
-    //
-    // The tools read SCREEN coords (event.x / event.y), so the seam is
-    // driven with screen pixels. At the default identity view (zoom 1,
-    // offset 0) screen == doc, but every assertion is against the raw
-    // view-state numbers, not doc coords.
-    //
-    // The exact numbers come straight from the production effects:
-    //
-    //   HAND  doc.pan.apply  (effects.rs):
-    //       view_offset_x = initial_offx + (cursor_x - press_x)
-    //       view_offset_y = initial_offy + (cursor_y - press_y)
-    //     i.e. the offset shifts by EXACTLY the screen drag delta,
-    //     SAME sign (drag right => offset increases). Idempotent:
-    //     recomputed from press+initial each move, not accumulated.
-    //
-    //   ZOOM  click (no drag) => dispatch zoom_in / zoom_out =>
-    //     doc.zoom.apply (effects.rs) with factor read from the
-    //     embedded bundle's preferences.viewport.zoom_step == 1.2:
-    //       z_new  = (z * factor).clamp(min,max)
-    //       doc_a  = (anchor - off) / z            (anchor = event.x/y)
-    //       off_new = anchor - doc_a * z_new
-    //     zoom_in  factor = zoom_step       = 1.2
-    //     zoom_out factor = 1.0 / zoom_step ~= 0.833333…
-    //     Direction is keyed on Alt AT PRESS (alt_at_press), not at
-    //     release. The anchor recenter keeps the clicked SCREEN point
-    //     glued to its document point: at identity view a click at
-    //     screen (sx,sy) gives off_new = sx - sx*z_new = sx*(1 - z_new).
-    //
-    // The zoom_step (1.2) is READ from the bundle at dispatch time
-    // (YamlTool::dispatch loads preferences from Workspace::load()),
-    // so these tests exercise the REAL production zoom factor — it is
-    // asserted, never hardcoded as a guess.
-    //
-    // Mutation-proven: the apply cases assert the exact post-gesture
-    // zoom_level / view_offset; flipping any expected number makes the
-    // case fail (see the report). The Escape / no-op cases are
-    // non-vacuous precisely because the matching apply case proves the
-    // identical-but-uninterrupted path DOES move the view.
-
-
-
-
-    /// Minimal one-layer document for the VIEWPORT tools. They ignore
-    /// document content entirely (they touch only view state), so an
-    /// empty layer is enough; the fresh model starts at the identity
-    /// view (zoom 1.0, offset 0,0). The viewport_w / viewport_h
-    /// defaults are irrelevant here: the Zoom click passes real cursor
-    /// anchor coords (event.x/y, never -1), so the "viewport center"
-    /// branch in doc.zoom.apply is never taken.
-    fn viewport_model() -> Model {
-        let layer = Element::Layer(LayerElem {
-            children: vec![],
-            isolated_blending: false,
-            knockout_group: false,
-            common: CommonProps { name: Some("L".to_string()), ..Default::default() },
-        });
-        Model::new(
-            Document {
-                layers: vec![layer],
-                selected_layer: 0,
-                ..Document::default()
-            },
-            None,
-        )
     }
 
     // ── Hand ───────────────────────────────────────────────────────

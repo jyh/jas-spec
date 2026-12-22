@@ -383,16 +383,13 @@ pub struct Model {
     /// set, `document` shows the proposal applied (a preview) and the proposal
     /// holds the document as it was before; it is in no transaction.
     pending_proposal: Option<Proposal>,
-    /// Per-document view state (per ZOOM_TOOL.md §State persistence).
-    /// Persists across tab switches within a session; reset to
-    /// defaults on document open. Not serialized to disk in Phase 1.
+    /// Per-document view state: the zoom factor, and where the document's
+    /// origin is on the canvas, in screen pixels. Not serialized to disk.
     pub zoom_level: f64,
     pub view_offset_x: f64,
     pub view_offset_y: f64,
     /// Canvas viewport dimensions in screen-space pixels. Updated by
-    /// the canvas widget on render / resize. Read by doc.zoom.fit_*
-    /// effects to compute the new zoom factor that fits a rect into
-    /// the visible canvas area. Defaults match the layout.yaml
+    /// the canvas widget on render / resize. Defaults match the layout.yaml
     /// canvas_pane default_position width/height.
     pub viewport_w: f64,
     pub viewport_h: f64,
@@ -1718,28 +1715,6 @@ mod tests {
     #[test]
     #[ignore = "excised for O96 VIEWPORT"]
     fn center_view_on_artboard_fits_when_too_large() {}
-
-    // ── F7: the two zoom constants the wave did NOT delete ───────────────
-    //
-    // `center_view_on_current_artboard` survived the 2026-07-27 deletion of the
-    // native View verbs still carrying its own `let pad = 20.0` and
-    // `.clamp(0.1, 64.0)` — literal copies of `preferences.viewport
-    // .fit_padding_px`, `min_zoom` and `max_zoom` — plus `artboards.first()`
-    // where the ruling moved everything else to the CURRENT artboard. Parity
-    // held only because the literals happen to equal the preference defaults:
-    // exactly the "agrees only by coincidence" failure the route tests exist to
-    // expose. The three tests below MOVE the preference (or the selection) and
-    // require the behaviour to move with it, so a re-hardcoded literal reds.
-
-    /// Seed: Model::default()'s Letter artboard (612x792 at the origin) in a
-    /// viewport too small to hold it at 100%, so the FIT branch runs.
-    ///   z = (400 - 2*pad) / 792   (height is the binding axis)
-    fn fit_branch_model() -> Model {
-        let mut model = Model::default();
-        model.viewport_w = 400.0;
-        model.viewport_h = 400.0;
-        model
-    }
 
     #[test]
     #[ignore = "excised for O96 VIEWPORT"]

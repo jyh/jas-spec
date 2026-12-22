@@ -653,8 +653,7 @@ pub(crate) fn make_keyup_handler(
                 }));
             }
             // Mirror the keydown path: route bare modifier-key release
-            // to the active tool so cursor / overlay state can clear
-            // (e.g. Zoom cursor flips back to "+" on Alt release).
+            // to the active tool so cursor / overlay state can clear.
             Key::Alt | Key::Shift | Key::Control | Key::Meta => {
                 let key_str: String = match &key {
                     Key::Alt     => "Alt".into(),

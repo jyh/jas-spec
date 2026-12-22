@@ -193,9 +193,7 @@ pub(crate) fn load_session() -> Option<(usize, Vec<(String, Document)>)> {
                 // unpack_document sets `artboards: Vec::new()`. Run the
                 // at-least-one-artboard repair here per ARTBOARDS.md
                 // §At-least-one-artboard invariant — without it the
-                // restored tab has no artboard and
-                // center_view_on_current_artboard early-returns,
-                // leaving the canvas blank.
+                // restored tab has no artboard.
                 crate::document::artboard::ensure_artboards_invariant(
                     &mut doc.artboards, None);
                 restored.push((filename.to_string(), doc));

@@ -599,7 +599,7 @@ mod tests {
         // Identity view: screen == doc.
         r.record_pointer_event("press", 10.0, 20.0, false, false, false, "rect", &st, &model);
 
-        // Mid-gesture pan/zoom (e.g. alt-wheel): view changes NOW.
+        // Mid-gesture pan/zoom: view changes NOW.
         model.zoom_level = 2.0;
         model.view_offset_x = 100.0;
         model.view_offset_y = -50.0;

@@ -102,7 +102,7 @@ pub(crate) use crate::document::model::EditingTarget;
 
 /// Per-tab state: each tab has its own document and tools.
 /// View state (zoom_level, view_offset_x, view_offset_y) lives on the
-/// inner Model so doc.zoom.* effects can mutate it directly.
+/// inner Model.
 ///
 /// **There is no internal clipboard here, and its absence is a ruling.** This
 /// struct used to carry `clipboard: Vec<Element>`, a Rust-only buffer written by
@@ -181,15 +181,9 @@ impl TabState {
         tools.insert(ToolKind::Eyedropper, yaml_tool("eyedropper"));
         tools.insert(ToolKind::Artboard, yaml_tool("artboard"));
         let mut model = model;
-        // Initial centering at construction time uses Model's default
-        // viewport (888x900 from layout.yaml). The first call to
-        // AppState::sync_viewport_dimensions re-runs centering with
-        // the actual canvas size. Per ZOOM_TOOL.md §Document-open
-        // behavior.
-        //
-        // Empty panel selection, and that is the CORRECT answer rather than a
-        // stand-in: a tab being constructed has no Artboards-panel selection
-        // yet, so `current_artboard` is the first board by its own rule.
+        // The view a tab opens with. Empty panel selection, and that is the
+        // CORRECT answer rather than a stand-in: a tab being constructed has
+        // no Artboards-panel selection yet.
         model.center_view_on_current_artboard(&[]);
         Self { model, tools, saved_svg }
     }
@@ -200,10 +194,6 @@ pub(crate) struct AppState {
     pub(crate) tabs: Vec<TabState>,
     pub(crate) active_tab: usize,
     pub(crate) active_tool: ToolKind,
-    /// Tool to restore when the spacebar pass-through to Hand
-    /// releases. None when no Space-held pass-through is active. Per
-    /// HAND_TOOL.md §Spacebar pass-through.
-    pub(crate) prior_tool_for_spacebar: Option<ToolKind>,
     pub(crate) app_config: super::workspace::AppConfig,
     pub(crate) workspace_layout: super::workspace::WorkspaceLayout,
     /// Which fill/stroke square is on top (active). true = fill, false = stroke.
@@ -647,7 +637,6 @@ impl AppState {
             tabs,
             active_tab,
             active_tool: ToolKind::Selection,
-            prior_tool_for_spacebar: None,
             app_config,
             workspace_layout,
             fill_on_top: true,
@@ -1333,9 +1322,7 @@ impl AppState {
     }
 
     /// Read the canvas widget's current pixel dimensions and write
-    /// them into the active tab's Model so doc.zoom.fit_* effects
-    /// can compute the fit-to-viewport zoom factor without per-call
-    /// canvas inspection. Called once per render via the App
+    /// them into the active tab's Model. Called once per render via the App
     /// component's use_effect; idempotent — only mutates when the
     /// canvas size has actually changed.
     pub(crate) fn sync_viewport_dimensions(&mut self) {
@@ -1348,19 +1335,13 @@ impl AppState {
         let cw = canvas.client_width() as f64;
         let ch = canvas.client_height() as f64;
         if cw <= 0.0 || ch <= 0.0 { return; }
-        // Cloned before the &mut borrow of self.tabs. Centring resolves
-        // `active_document.current_artboard`, so it needs the Artboards
-        // panel's selection, which lives here on AppState.
+        // Cloned before the &mut borrow of self.tabs.
         let panel_selection = self.artboards_panel_selection.clone();
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
             let was_default = (tab.model.viewport_w - 888.0).abs() < 0.5
                 && (tab.model.viewport_h - 900.0).abs() < 0.5;
             tab.model.viewport_w = cw;
             tab.model.viewport_h = ch;
-            // If we were using the construction-time default
-            // viewport, re-center the document on the real canvas
-            // size now that we know it. Per ZOOM_TOOL.md
-            // §Document-open behavior.
             if was_default {
                 tab.model.center_view_on_current_artboard(&panel_selection);
             }
@@ -2727,9 +2708,8 @@ mod align_panel_state_tests {
         let doc = Document { layers: vec![layer], selected_layer: 0, selection, ..Document::default() };
         st.tabs[st.active_tab].model.set_document_for_test(doc);
         // These tests pass screen coordinates equal to document
-        // coordinates, so pin an identity view transform. The document
-        // write otherwise applies fit-to-artboard centering (a non-zero
-        // view_offset), which would shift the hit-test off the rects.
+        // coordinates, so pin an identity view transform: another view
+        // would shift the hit-test off the rects.
         st.tabs[st.active_tab].model.zoom_level = 1.0;
         st.tabs[st.active_tab].model.view_offset_x = 0.0;
         st.tabs[st.active_tab].model.view_offset_y = 0.0;

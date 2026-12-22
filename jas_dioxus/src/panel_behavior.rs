@@ -867,8 +867,7 @@ fn run_batch(
         "active_document": scope.get("active_document").cloned().unwrap_or(Value::Null),
         "event": event,
         // `preferences.*` is not in the store, so the context carries it, as
-        // the web's action context does (`build_appstate_ctx`): the View
-        // actions read `preferences.viewport.zoom_step` and `fit_padding_px`.
+        // the web's action context does (`build_appstate_ctx`).
         "preferences": crate::interpreter::preferences::current(),
     });
     // W2b-16: a row addressed by path carries its loop variables (`ab`,
@@ -1006,9 +1005,7 @@ pub(crate) fn run_action(
     let mut d = Map::new();
     d.insert("action".into(), Value::String(action.to_string()));
     // A param the caller leaves out reads the action's declared `default`, as
-    // the web's `dispatch_action` merges it: without it, a menu's `zoom_in`
-    // read `param.anchor_x` as null and anchored at the corner, not at the -1
-    // "viewport centre" sentinel.
+    // the web's `dispatch_action` merges it.
     let declared = actions[action].get("params").and_then(Value::as_object);
     let merged = declared.filter(|ps| !ps.is_empty()).map(|ps| {
         let mut m = params.and_then(Value::as_object).cloned().unwrap_or_default();

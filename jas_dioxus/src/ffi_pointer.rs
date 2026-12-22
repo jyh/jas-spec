@@ -249,10 +249,7 @@ pub unsafe extern "C" fn jas_set_dpi_scale(e: *mut JasEngine, scale: f64) -> Jas
 
 /// Tell the core the size of the surface it draws into, in PHYSICAL pixels,
 /// the units the shell's swapchain and every pointer are in. The core keeps
-/// the model's viewport in DIPs from it (and re-derives it on a scale change),
-/// which is what Fit in Window, Fit Artboard and the View menu's zoom anchor
-/// centre on. Before this the viewport stayed at the model's 888x900 default
-/// whatever the window was.
+/// the model's viewport in DIPs from it, and re-derives it on a scale change.
 ///
 /// ⛔ REFUSED, NOT CLAMPED, like [`jas_set_dpi_scale`]: a zero, negative or
 /// non-finite size cannot describe a surface, and it changes nothing.

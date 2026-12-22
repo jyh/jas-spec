@@ -211,7 +211,7 @@ fn yaml_cursor_to_css(name: &str) -> &str {
         "open_hand"   => "grab",
         "arrow"       => "default",
         // CSS spells these with a hyphen; yaml uses snake_case
-        // throughout. Map both directions of the Zoom-tool flip.
+        // throughout.
         "zoom_in"     => "zoom-in",
         "zoom_out"    => "zoom-out",
         // Eyedropper has no standard CSS cursor; crosshair is the
@@ -366,8 +366,7 @@ pub fn App() -> Element {
     let mut canvas_revision = use_signal(|| 0u64);
 
     // Repaint after each render. Also push the canvas widget's
-    // current pixel dimensions into the active tab's Model so
-    // doc.zoom.fit_* effects can compute fit-to-viewport math.
+    // current pixel dimensions into the active tab's Model.
     {
         let app = app.clone();
         use_effect(move || {

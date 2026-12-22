@@ -125,13 +125,7 @@ impl ToolKind {
             ToolKind::Eyedropper => {
                 "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 16 16'%3E%3Cpath d='M13.354 2.646a2.121 2.121 0 0 0-3 0l-1.5 1.5-.708-.708a.5.5 0 0 0-.707.708l.353.353-5.146 5.146A1.5 1.5 0 0 0 2.2 10.5L1.5 14a.5.5 0 0 0 .6.6l3.5-.7a1.5 1.5 0 0 0 .854-.44l5.146-5.146.354.354a.5.5 0 0 0 .707-.708l-.707-.707 1.5-1.5a2.121 2.121 0 0 0 0-3.001zM5.39 12.4a.5.5 0 0 1-.285.147L2.65 13.05l.504-2.454a.5.5 0 0 1 .147-.285L8.5 5.111l1.389 1.389z' fill='black' stroke='white' stroke-width='0.5'/%3E%3C/svg%3E\") 2 21, crosshair"
             }
-            // Hand: open palm by default ("grab"); the tool's
-            // cursor_css_override flips this to "grabbing" while a
-            // drag is in flight. Per HAND_TOOL.md §Cursor states.
             ToolKind::Hand => "grab",
-            // Zoom: magnifier with plus by default. Alt-held
-            // dynamically flips to zoom-out via the tool's
-            // cursor_css_override. Per ZOOM_TOOL.md §Cursor states.
             ToolKind::Zoom => "zoom-in",
             ToolKind::Type => {
                 "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 256 256'%3E%3Cpath d='M177.43,198.77c-19.17,2.05-18.23-10.69-25.79-13.06-14.07.97-17.57,23.76-40.47,9.57-8.04-18.45,10.13-.12,27.33-16.72,5.39-5.63,8.79-14.52,4.25-23.05-5.62-2.92-13.78-3.46-10.58-13.03l11.87-2.02.17-73.52c-20.19-23.25-20-9.66-32.95-14.5-8.46-12.81,19.52-19.77,30.97-3.62,1.79,2.53,4.94,4.59,7.6,4.66s5.67-2.1,7.43-4.8c9.19-14.13,30-7.43,30.15-7.01,1.03,2.96.87,5.74.79,8.48-2.27,8.17-27.84-4.84-30.64,18.44,0,0-.29,72.04-.29,72.04,12.66.4,12.18,11.68,2.44,15.03-5.96,4.42-2.79,17.68,1.19,22.73,13.95,17.7,30.47-3.87,27.16,17.25-.71,4.56-6.29,2.67-10.62,3.13Z' fill='%23222'/%3E%3Cpath d='M63.75,59.55c7.7,7.89-28.2,6.2-30.62,7.79C23.46,73.65-.01,103.79,0,90.77L.09,2.01c0-4.91,7.97.46,10.09,2.64l53.58,54.91Z' fill='%23222'/%3E%3C/svg%3E\") 12 12, text"

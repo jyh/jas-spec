@@ -842,9 +842,8 @@ pub(crate) fn open_file_dialog(app: Rc<RefCell<AppState>>, revision: Signal<u64>
             // the sheet the file's root states when it declares no pages of
             // its own, then the at-least-one-artboard invariant per
             // ARTBOARDS.md. Without the invariant, current_artboard is {}
-            // after open and fit_active_artboard / Cmd+0 silently no-op
-            // against a zero rect. (Session restore in session.rs does the
-            // same repair on its load path.)
+            // after open. (Session restore in session.rs does the same
+            // repair on its load path.)
             let doc = crate::geometry::svg::open_svg_document(&text);
             let model = Model::new(doc, Some(filename.clone()));
             let mut st = app3.borrow_mut();

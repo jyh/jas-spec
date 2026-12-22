@@ -3550,11 +3550,8 @@ fn brush_options_confirm_dispatch(store: &mut StateStore, model: &mut Model) {
 
 /// Read a numeric viewport preference from workspace.json. Returns
 /// the provided default if the workspace can't be loaded or the
-/// field isn't a number. Used by doc.zoom.* effects that need
-/// min_zoom / max_zoom / scrubby_zoom_gain from
-/// preferences.viewport.* — the runtime expression evaluator
-/// doesn't currently resolve preferences.* identifiers, so these
-/// effects bypass it and read the workspace data directly.
+/// field isn't a number.
+#[allow(dead_code)] // its callers were the excised VIEWPORT effects (O96)
 pub(crate) fn read_pref_number(_ctx: &serde_json::Value, key: &str, default: f64) -> f64 {
     #[cfg(test)]
     if let Some(v) = viewport_pref_override(key) {
@@ -3571,15 +3568,11 @@ pub(crate) fn read_pref_number(_ctx: &serde_json::Value, key: &str, default: f64
 // TEST-ONLY: move a viewport preference and watch the behaviour follow
 // ---------------------------------------------------------------------------
 //
-// WHY THIS EXISTS. `preferences.viewport.*` today happens to hold exactly the
-// numbers the code used to hardcode (zoom_step 1.2, min/max zoom 0.1/64.0,
-// fit_padding_px 20). So a test that asserts "the fit used padding 20" cannot
-// tell a route that READS the preference from a route that repeats the literal
-// — they agree by coincidence, which is the whole failure class the 2026-07-27
-// zoom wave was chasing. The only way to break the tie is to MOVE the
-// preference and require the behaviour to move with it. The workspace bundle
-// is a compile-time `include_str!` behind a `OnceLock`, so a test cannot edit
-// it; this thread-local stands in for that edit.
+// A test that asserts a preference's default value cannot tell code that READS
+// the preference from code that repeats the literal, so a test MOVES the
+// preference. The workspace bundle is a compile-time `include_str!` behind a
+// `OnceLock`, so a test cannot edit it; this thread-local stands in for that
+// edit.
 //
 // `#[cfg(test)]` throughout: the release build has neither the branch nor the
 // thread-local. Thread-local (not global) so `cargo test`'s parallel threads
@@ -3600,6 +3593,7 @@ fn viewport_pref_override(key: &str) -> Option<f64> {
 /// TEST ONLY. Override `preferences.viewport.<key>` for this thread until the
 /// returned guard drops. See the block comment above.
 #[cfg(test)]
+#[allow(dead_code)] // its users were the excised VIEWPORT tests (O96)
 pub(crate) struct ViewportPrefOverride {
     key: String,
     previous: Option<f64>,
@@ -3607,6 +3601,7 @@ pub(crate) struct ViewportPrefOverride {
 
 #[cfg(test)]
 impl ViewportPrefOverride {
+    #[allow(dead_code)] // its users were the excised VIEWPORT tests (O96)
     pub(crate) fn set(key: &str, value: f64) -> Self {
         let previous = VIEWPORT_PREF_OVERRIDES
             .with(|m| m.borrow_mut().insert(key.to_string(), value));
@@ -9967,8 +9962,6 @@ mod tests {
         assert_eq!(child1.fill().map(|f| f.color), Some(Color::rgb(1.0, 0.0, 0.0)));
     }
 
-    // ─── Zoom + Pan effects ────────────────────────────────────
-
     #[test]
     #[ignore = "excised for O96 VIEWPORT"]
     fn test_doc_zoom_set_anchors_at_viewport_center() {}
@@ -10004,15 +9997,6 @@ mod tests {
     #[test]
     #[ignore = "excised for O96 VIEWPORT"]
     fn test_doc_zoom_fit_rect_clamps_to_max_zoom() {}
-
-    // ── F12 / F13: doc.zoom.fit_elements and the degenerate document ─────
-    //
-    // F12: the empty-document arm of `doc.zoom.fit_elements` was gated
-    // SWIFT-ONLY (Tests/Canvas/ViewActionRouteTests.swift,
-    // `viewRouteFitInWindowOnEmptyDocumentCentresAt100Percent`). The Rust arm
-    // could be reverted to a no-op with nothing turning red — on behaviour the
-    // 2026-07-27 wave had just changed. These are its Rust-side coverage.
-
 
     #[test]
     #[ignore = "excised for O96 VIEWPORT"]
