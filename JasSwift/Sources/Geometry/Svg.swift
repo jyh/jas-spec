@@ -3103,9 +3103,7 @@ private func rootSheet(_ root: XMLElement) -> Artboard? {
 /// their parsers, and the repair belongs at the open layer where session
 /// restore already does it. Rust's `open_file_dialog` calls
 /// `ensure_artboards_invariant` immediately after its parse, with the reason
-/// spelled out: "without it, current_artboard is {} after open and
-/// fit_active_artboard / Cmd+0 silently no-op against a zero rect, making the
-/// document look like it has no canvas to zoom against."
+/// spelled out: without it, current_artboard is {} after open.
 ///
 /// **This port's `openFile` never did.** JYH opened an SVG in JasSwift and said
 /// "there is no artboard" (2026-08-06). Not a missing feature — a repair one

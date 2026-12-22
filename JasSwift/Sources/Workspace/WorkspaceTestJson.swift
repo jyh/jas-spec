@@ -289,11 +289,8 @@ package func stateDefaultsJson() -> String {
 ///
 /// SHAPE **AND** BINDINGS. This used to be a hand-transcribed literal list —
 /// a fixture that pinned only the SERIALIZATION SHAPE while claiming in its own
-/// header to "match workspace/shortcuts.yaml". It had drifted: it said
-/// `Ctrl+0 -> fit_in_window` and knew nothing of `Ctrl+Alt+0` or `Ctrl+1`,
-/// while `workspace/shortcuts.yaml` says `Ctrl+0 -> fit_active_artboard`,
-/// `Ctrl+Alt+0 -> fit_all_artboards`, `Ctrl+1 -> zoom_to_actual_size`. A reader
-/// auditing "what does Ctrl+0 do" found two answers, one of them under
+/// header to "match workspace/shortcuts.yaml". It had drifted: a reader
+/// auditing "what does this key do" found two answers, one of them under
 /// `test_fixtures/expected/`, and NO golden pinned the real bindings at all.
 /// Reading the bundle makes the golden a binding golden: the spec and the
 /// fixture can no longer drift apart, because there is only one list.

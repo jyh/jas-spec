@@ -1333,8 +1333,7 @@ private func drawElementBody(_ ctx: CGContext, _ inElem: Element, ancestorVis: V
         } ?? .identity
         let localToDoc = own.concatenating(ctx.ctm).concatenating(_cullDocToDeviceInv)
         let strokeW = inElem.stroke?.width ?? 0
-        // A dirty-rect bleed margin in device px; its collision with
-        // max_zoom's current value is a coincidence.
+        // A dirty-rect bleed margin in device px.
         let margin = CGFloat(64.0 + strokeW * 4.0) // not-a-viewport-pref
         if !CanvasCull.mayDraw(bounds: inElem.bounds, localToDoc: localToDoc,
                                dirtyDoc: dirty, margin: margin) {
@@ -3011,10 +3010,6 @@ class CanvasNSView: NSView {
     var onToolRead: (() -> Tool)?
     var onToolChange: ((Tool) -> Void)?
     var onFocus: (() -> Void)?
-    /// Tool to restore when spacebar pass-through to Hand
-    /// releases. nil when no Space-held pass-through is active. Per
-    /// HAND_TOOL.md §Spacebar pass-through.
-    var priorToolForSpacebar: Tool? = nil
 
     // Tool system
     let tools: [Tool: CanvasTool] = createTools()
@@ -3143,22 +3138,10 @@ class CanvasNSView: NSView {
         case .typeOnPath:
             return makeTypeOnPathCursor()
         case .hand:
-            // Open vs closed hand depends on whether a Hand-tool
-            // pan is in flight. Per HAND_TOOL.md §Cursor states.
-            // The tool's mode is stored in tool.hand.mode in the
-            // Model's StateStore.
-            if let model = controller?.model {
-                let toolCtx = model.stateStore.evalContext()["tool"] as? [String: Any]
-                let handCtx = toolCtx?["hand"] as? [String: Any]
-                let mode = handCtx?["mode"] as? String ?? ""
-                if mode == "panning" { return NSCursor.closedHand }
-            }
-            return NSCursor.openHand
+            // excised for O96: VIEWPORT S4
+            return NSCursor.crosshair
         case .zoom:
-            // Zoom cursor stays the standard crosshair-with-plus
-            // visual; AppKit doesn't have a native zoom-in cursor,
-            // so crosshair is the closest match. Alt-flip to a
-            // minus-decorated variant is deferred.
+            // excised for O96: VIEWPORT S4
             return NSCursor.crosshair
         case .artboard:
             // Artboard cursor is dynamic per ARTBOARD_TOOL.md
@@ -3335,8 +3318,7 @@ class CanvasNSView: NSView {
         // Force-unwrap would crash for any Tool case that ``createTools``
         // doesn't yet register (Hand / Zoom / Scale / Rotate / Shear /
         // MagicWand / Paintbrush / BlobBrush / Artboard / Eyedropper as
-        // of 2026-05). Spacebar activates Hand, so an accidental Space
-        // would brick the canvas. Fall back to the always-registered
+        // of 2026-05). Fall back to the always-registered
         // selection tool — the chosen tool simply won't act, matching
         // the per-tool-omission contract documented on createTools.
         return tools[tool] ?? tools[.selection]!
@@ -3380,12 +3362,11 @@ class CanvasNSView: NSView {
         // artboard fills draw white over it so the artboard reads as
         // "paper on a layout table." Filled in screen-space before the
         // view transform so it covers the viewport regardless of zoom
-        // and pan. Per ZOOM_TOOL.md §Anchor and clamp math.
+        // and pan.
         ctx.setFillColor(canvasBackgroundColor)
         ctx.fill(bounds)
         // Sync model viewport size with the current canvas bounds.
-        // First-time viewport syncs re-center on the active artboard
-        // (the construction-time default 888x900 is replaced).
+        // `wasDefault`: the construction-time default is being replaced.
         if let model = controller?.model {
             let cw = Double(bounds.width)
             let ch = Double(bounds.height)
@@ -3777,44 +3758,8 @@ class CanvasNSView: NSView {
                     super.keyDown(with: event)
                 }
             default:
-                // View shortcuts (Cmd+0/Alt+0/1, Cmd+=, Cmd+-).
-                // Per ZOOM_TOOL.md §Keyboard shortcuts and actions.
-                if hasCmd {
-                    switch chars {
-                    case "0":
-                        let hasAlt = event.modifierFlags.contains(.option)
-                        runViewAction(hasAlt ? "fit_all_artboards"
-                                             : "fit_active_artboard")
-                        return
-                    case "1":
-                        runViewAction("zoom_to_actual_size")
-                        return
-                    case "=", "+":
-                        runViewAction("zoom_in")
-                        return
-                    case "-", "_":
-                        runViewAction("zoom_out")
-                        return
-                    default:
-                        break
-                    }
-                }
-                // Spacebar pass-through to Hand. Save the current tool
-                // to priorToolForSpacebar and switch to Hand. Per
-                // HAND_TOOL.md §Spacebar pass-through. The matching
-                // keyup is in keyUp(with:). Handled here (ahead of the
-                // bundle resolver) so Space keeps its modal precedence;
-                // " " has no shortcuts.yaml entry anyway.
-                if chars == " " {
-                    if currentTool != .hand && priorToolForSpacebar == nil {
-                        priorToolForSpacebar = currentTool
-                        // Route through the store path so the Hand slot
-                        // highlights / its glyph shows while Space is held,
-                        // matching a keyboard / flyout selection.
-                        selectToolByYamlId("hand", fallback: .hand)
-                    }
-                    return
-                }
+                // excised for O96: VIEWPORT S4
+                // excised for O96: VIEWPORT S3
                 // Tool selection is driven by the shared bundle
                 // `shortcuts` table (TESTING_STRATEGY.md §5 rec 3,
                 // Phase 2b): the per-key tool switch was deleted and
@@ -3869,22 +3814,8 @@ class CanvasNSView: NSView {
         }
     }
 
-    /// Apply the named View action from a keyboard chord, through the ONE seam
-    /// the View menu and the toolbar double-click also use (``ViewActions``),
-    /// which dispatches the YAML action. This method used to re-implement the
-    /// verbs here: it read `preferences.viewport.*` correctly but still fitted
-    /// `document.artboards.first` where the workspace says
-    /// `active_document.current_artboard`, still wrote `zoom_level` alone for
-    /// Cmd+1, and had no `fit_in_window` arm at all. RULED 2026-07-27,
-    /// transcripts/ZOOM_TOOL.md.
-    private func runViewAction(_ name: String) {
-        guard let model = controller?.model else { return }
-        ViewActions.dispatch(name, model: model)
-        needsDisplay = true
-    }
-
-    /// Switch the active tool from a keyboard-initiated change (shortcut,
-    /// Space→Hand pass-through) so BOTH the live canvas tool and the bundle
+    /// Switch the active tool from a keyboard-initiated change (a
+    /// shortcut) so BOTH the live canvas tool and the bundle
     /// toolbar follow. Routes through the model's RELIABLE @Published
     /// `requestTool` channel: the toolbar view's `.onChange(of:
     /// model.toolRequest)` sets ContentView's currentTool @State (which
@@ -3893,7 +3824,7 @@ class CanvasNSView: NSView {
     /// @ObservedObject toolbar and re-checks the .onChange — unlike an
     /// AppKit @Binding write from this canvas responder (which does not
     /// reliably re-render the sibling toolbar) or a bare store write (whose
-    /// get/panelStateVersion re-check proved flaky for the Space path).
+    /// get/panelStateVersion re-check proved flaky).
     /// Falls back to the canvas @Binding onToolChange only when no document
     /// model is present.
     private func selectToolByYamlId(_ toolStr: String, fallback: Tool) {
@@ -3905,17 +3836,7 @@ class CanvasNSView: NSView {
     }
 
     override func keyUp(with event: NSEvent) {
-        // Spacebar pass-through restore: if we're holding a prior
-        // tool from a Space-down, restore it on Space-up. Per
-        // HAND_TOOL.md §Spacebar pass-through.
-        if event.charactersIgnoringModifiers == " ",
-           let prior = priorToolForSpacebar {
-            priorToolForSpacebar = nil
-            // Restore via the store path so the toolbar slot returns to the
-            // prior tool (glyph + highlight), not just the canvas.
-            selectToolByYamlId(yamlToolString(prior), fallback: prior)
-            return
-        }
+        // excised for O96: VIEWPORT S3
         if let ctx = toolContext, activeTool.onKeyUp(ctx, keyCode: event.keyCode) {
             return
         }
@@ -3956,100 +3877,10 @@ class CanvasNSView: NSView {
         ensureBlinkTimer()
     }
 
-    // MARK: - Navigation gestures (scroll pan / pinch zoom)
+    // MARK: - Navigation gestures
 
-    /// Apply an abstract canvas navigation intent through the SAME Model
-    /// view-state channel the Hand and Zoom tools use — `doc.pan.apply` writes
-    /// `view_offset_x/y`; `doc.zoom.apply` writes `zoom_level` + offsets. No
-    /// new mutation channel: this mirrors those exact writes so a gesture and
-    /// the equivalent tool drag land the view in the identical place. View
-    /// state is per-tab and non-undoable, so — like the tool effects — these
-    /// are bare `@Published` field writes, not bracketed ops.
-    func applyNavIntent(_ intent: CanvasNavIntent) {
-        guard let model = controller?.model else { return }
-        switch intent {
-        case let .pan(dx, dy):
-            let (ox, oy) = CanvasNavMath.pan(
-                offsetX: model.viewOffsetX, offsetY: model.viewOffsetY,
-                dx: dx, dy: dy)
-            model.viewOffsetX = ox
-            model.viewOffsetY = oy
-        case let .zoomAbout(factor, ax, ay):
-            let minZoom = readPrefNumber("min_zoom", default: 0.1)
-            let maxZoom = readPrefNumber("max_zoom", default: 64.0)
-            let (z, ox, oy) = CanvasNavMath.zoomAbout(
-                zoom: model.zoomLevel,
-                offsetX: model.viewOffsetX, offsetY: model.viewOffsetY,
-                factor: factor, anchorX: ax, anchorY: ay,
-                minZoom: minZoom, maxZoom: maxZoom)
-            model.zoomLevel = z
-            model.viewOffsetX = ox
-            model.viewOffsetY = oy
-        case let .zoomPan(factor, ax, ay, pdx, pdy):
-            // Composed pinch-while-sliding (SWNAV-008): zoom about the anchor
-            // AND apply a concurrent screen-pixel pan in one atomic write, so
-            // the two never fight or double-invalidate. Shares the exact clamp
-            // + anchor math the SH-2 zoom uses; a zero pan delta is identical to
-            // .zoomAbout (SWNAV-004 preserved).
-            let minZoom = readPrefNumber("min_zoom", default: 0.1)
-            let maxZoom = readPrefNumber("max_zoom", default: 64.0)
-            let (z, ox, oy) = CanvasNavMath.zoomAboutWithPan(
-                zoom: model.zoomLevel,
-                offsetX: model.viewOffsetX, offsetY: model.viewOffsetY,
-                factor: factor, anchorX: ax, anchorY: ay,
-                panDX: pdx, panDY: pdy,
-                minZoom: minZoom, maxZoom: maxZoom)
-            model.zoomLevel = z
-            model.viewOffsetX = ox
-            model.viewOffsetY = oy
-        }
-        needsDisplay = true
-    }
-
-    /// Pointer location at the previous magnify frame, in viewport-local
-    /// pixels. `nil` outside a magnify gesture. Used to fold any pointer
-    /// translation during a pinch into a concurrent pan (SWNAV-008); reset at
-    /// each gesture start so the first frame never pans, cleared at gesture end.
-    private var lastMagnifyLocation: NSPoint?
-
-    /// Pinch (magnify) → zoom about the cursor, composing any concurrent
-    /// pointer translation as a pan (SH-2 + SWNAV-008). A thin AppKit adapter:
-    /// AppKit's `event.magnification` is an incremental fractional delta, so
-    /// the multiplicative factor is `1 + magnification`. The anchor is the
-    /// cursor position in viewport-local pixels, so the document point under
-    /// the fingers stays fixed as the user pinches. If the pointer also moves
-    /// between frames, that screen-pixel delta rides along as a pan so
-    /// pinch-while-sliding composes in one atomic write (like Figma / native
-    /// Preview) instead of resolving to zoom-only. On a stationary trackpad
-    /// pinch the pointer does not move, so `panDX/panDY` are 0 and this is
-    /// byte-identical to the prior zoom-about-cursor path (SWNAV-004 preserved).
-    /// Routes through the shared composed write path, which clamps to the app's
-    /// zoom bounds.
-    ///
-    /// NOTE (SWNAV-008 residual): AppKit reports the *pointer* location here,
-    /// not the two-finger centroid — the pointer is stationary during an
-    /// in-place trackpad pinch, so this composition only contributes when the
-    /// cursor genuinely moves mid-gesture. Interleaving a two-finger *scroll*
-    /// with a pinch (the other pan-during-pinch source) depends on whether the
-    /// OS delivers `scrollWheel` during a magnify sequence — hardware/OS
-    /// dependent, and left to the manual smoke to characterize.
-    override func magnify(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        let factor = 1.0 + Double(event.magnification)
-        // Fresh gesture (or a missed prior end): drop the stale tracker so the
-        // first frame seeds without panning.
-        if event.phase.contains(.began) { lastMagnifyLocation = nil }
-        let panDX = lastMagnifyLocation.map { Double(pt.x - $0.x) } ?? 0
-        let panDY = lastMagnifyLocation.map { Double(pt.y - $0.y) } ?? 0
-        if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            lastMagnifyLocation = nil
-        } else {
-            lastMagnifyLocation = pt
-        }
-        applyNavIntent(.zoomPan(factor: factor,
-                                anchorX: Double(pt.x), anchorY: Double(pt.y),
-                                panDX: panDX, panDY: panDY))
-    }
+    // excised for O96: VIEWPORT S4
+    override func magnify(with event: NSEvent) {}
 
     // MARK: - Canvas context menu (SH-3)
 
@@ -4178,18 +4009,8 @@ class CanvasNSView: NSView {
         JasCommands.runDeleteSelection(model)
     }
 
-    /// Two-finger scroll → pan (SH-1). A thin AppKit adapter: read the event's
-    /// scrolling deltas, translate to an abstract pan intent, and route it
-    /// through the shared pan write path. Momentum "just works" — AppKit
-    /// delivers momentum frames as further scrollWheel events and we apply
-    /// each delta as it arrives.
-    override func scrollWheel(with event: NSEvent) {
-        let intent = CanvasNavAdapter.panIntent(
-            scrollingDeltaX: Double(event.scrollingDeltaX),
-            scrollingDeltaY: Double(event.scrollingDeltaY),
-            hasPreciseScrollingDeltas: event.hasPreciseScrollingDeltas)
-        applyNavIntent(intent)
-    }
+    // excised for O96: VIEWPORT S4
+    override func scrollWheel(with event: NSEvent) {}
 
     override func mouseMoved(with event: NSEvent) {
         guard let ctx = toolContext else { return }

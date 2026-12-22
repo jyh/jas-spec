@@ -340,17 +340,13 @@ final class YamlTool: CanvasTool {
         // change reaches the next commit. Mirrors Rust's
         // tool.sync_global_state(&app_state) call in workspace/app.rs.
         syncAppState(model)
-        // Tools can `dispatch:` workspace actions from their handlers (e.g.
-        // zoom.yaml's on_mouseup fires `dispatch: { action: zoom_in }` for
-        // click-to-zoom). Without the actions catalog AND preferences in the
-        // eval ctx, those dispatches silently no-op — and the Zoom/Hand tools
-        // read view-state baselines via `active_document.zoom_level` /
-        // `view_offset_x` / `view_offset_y`, so without an `active_document`
-        // namespace those references resolve to null/0 and the very first
-        // pan/zoom drag jumps from offset 0 instead of the current view
-        // position. Mirrors Rust YamlTool::dispatch (loads actions +
-        // preferences + active_document_payload into ctx). Workspace load is
-        // cached, so this is cheap per-dispatch.
+        // Tools can `dispatch:` workspace actions from their handlers. Without
+        // the actions catalog AND preferences in the eval ctx, those dispatches
+        // silently no-op; and a handler may read `active_document.*`, which
+        // resolves to null without that namespace. Mirrors Rust
+        // YamlTool::dispatch (loads actions + preferences +
+        // active_document_payload into ctx). Workspace load is cached, so this
+        // is cheap per-dispatch.
         let ws = WorkspaceData.load()
         let actions = ws?.actions()
         let preferences: Any = Preferences.current() ?? NSNull()
@@ -643,9 +639,6 @@ private func applyOverlayStyle(_ cgCtx: CGContext, _ style: OverlayStyle) {
     }
 }
 
-/// Marquee zoom rectangle: thin dashed stroke between (x1, y1) and
-/// (x2, y2). Used by the Zoom tool's drag overlay when scrubby_zoom
-/// is off. Per ZOOM_TOOL.md §Drag — marquee zoom.
 /// Draw the 8 resize handles on the single panel-selected artboard
 /// per ARTBOARD_TOOL.md §Drag-to-resize. Mirrors the Rust
 /// draw_artboard_resize_handles. Handles are 8 px screen-space

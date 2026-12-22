@@ -326,9 +326,7 @@ public struct JasCommands: Commands {
         // View — the six zoom / fit verbs go through the ONE seam the canvas
         // keyboard chords and the toolbar double-click also use
         // (``ViewActions``), so all three surfaces agree with each other and
-        // with the workspace. Each arm used to call a native `Model` method
-        // carrying Swift-side copies of zoom_step / min_zoom / max_zoom /
-        // fit_padding_px (RULED 2026-07-27, transcripts/ZOOM_TOOL.md).
+        // with the workspace.
         case "zoom_in", "zoom_out", "zoom_to_actual_size",
              "fit_active_artboard", "fit_all_artboards", "fit_in_window":
             guard let model = model else { return }

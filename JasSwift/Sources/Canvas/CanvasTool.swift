@@ -188,9 +188,9 @@ func createTools() -> [Tool: CanvasTool] {
         // this list, so `activeTool` fell back to the selection tool — they
         // were SELECTED (highlight + cursor from the Tool enum) but a drag
         // did selection instead of acting. Their handler effects are
-        // implemented in YamlToolEffects (doc.pan.apply / doc.zoom.* /
-        // doc.scale|rotate|shear.apply / doc.magic_wand.apply / doc.paintbrush
-        // / doc.blob_brush / doc.artboard.* / doc.eyedropper.*). The few
+        // implemented in YamlToolEffects (doc.scale|rotate|shear.apply /
+        // doc.magic_wand.apply / doc.paintbrush / doc.blob_brush /
+        // doc.artboard.* / doc.eyedropper.*). The few
         // verbs not yet in the Swift runtime (doc.snapshot.restore for the
         // transform tools' Escape-cancel; doc.blob_brush.sweep_sample for the
         // blob hover preview) no-op via runEffects' unknown-verb skip, so the

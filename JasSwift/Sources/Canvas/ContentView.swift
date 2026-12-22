@@ -287,12 +287,9 @@ public class WorkspaceState: ObservableObject {
             selectedTab = existing.id
             return
         }
-        // Center the view on the current artboard at document-install time
-        // (with the construction-default 888x900 viewport). `Model.init` no
-        // longer centers — it leaves the identity view for the cross-app
-        // convention — so this is the app-layer centering, mirroring Rust's
-        // TabState construction (app_state.rs). CanvasSubwindow's first draw
-        // re-centers with the real viewport.
+        // The view a document opens with is set here, at the app layer
+        // (`Model.init` leaves the identity view), mirroring Rust's TabState
+        // construction (app_state.rs).
         model.centerViewOnCurrentArtboard(
             artboardsPanelSelection: artboardsPanelSelectionIds(model))
         let entry = CanvasEntry(model: model)
@@ -474,7 +471,7 @@ public struct ContentView: View {
                                   // in that priority. Restores the prior
                                   // native onOpenToolOptions path (which
                                   // handled panel + dialog) and adds the
-                                  // action arm (Hand → fit, Zoom → zoom).
+                                  // action arm.
                                   onOpenToolOptions: { dispatchToolOptions() }
                               )
                           },
@@ -528,10 +525,8 @@ public struct ContentView: View {
             layoutApply(&workspace.workspaceLayout, opShowPanel(kind))
             workspace.workspaceLayout.saveIfNeeded()
         case .action(let actionName):
-            // Tool-options view action (Hand → fit_active_artboard,
-            // Zoom → zoom_to_actual_size, Artboard → fit_all_artboards).
-            // These are the canvas view actions exposed on Model, the
-            // same targets the menu's View commands dispatch.
+            // Tool-options view action: the same targets the menu's View
+            // commands dispatch.
             dispatchToolOptionsAction(actionName)
         case .dialog(let dialogId):
             yamlDialogState = DialogWidgetActions.openToolOptions(
@@ -546,8 +541,7 @@ public struct ContentView: View {
     /// Dispatch a ``tool_options_action`` view action against the active
     /// model. Routes through ``ViewActions`` — the same seam the View menu
     /// (``JasCommands``) and the canvas keyboard chords use, so the toolbar
-    /// double-click cannot drift from either. It used to hold its own switch
-    /// over the six verbs calling native `Model` methods.
+    /// double-click cannot drift from either.
     private func dispatchToolOptionsAction(_ name: String) {
         guard let model = workspace.activeModel else { return }
         guard ViewActions.owns(name) else { return }
@@ -954,9 +948,9 @@ private struct BundleToolbarPaneBody: View {
             }
         }
         .onChange(of: model.toolRequest) { req in
-            // Reliable keyboard tool-selection channel (shortcut / Space→
-            // Hand pass-through + its release restore). A @Published request
-            // always re-renders this @ObservedObject view and re-checks this
+            // Reliable keyboard tool-selection channel (a shortcut). A
+            // @Published request always re-renders this @ObservedObject view
+            // and re-checks this
             // .onChange, so it sets currentTool in the toolbar's reactive
             // scope where an AppKit @Binding write from the canvas responder
             // is unreliable. currentTool drives both the canvas tool

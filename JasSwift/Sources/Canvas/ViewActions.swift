@@ -6,16 +6,11 @@ import Foundation
 /// (`ContentView.dispatchToolOptionsAction`).
 ///
 /// WHY THIS TYPE EXISTS. Those three surfaces each carried their OWN `switch`
-/// over the same six verb names, calling native `Model` methods with constants
-/// hardcoded in Swift — zoom_step 1.2, min / max zoom 0.1 / 64.0, fit padding
-/// 20.0 — while `workspace/actions.yaml` declares those verbs as `doc.zoom.*`
-/// effects reading `preferences.viewport.*`. The action corpus gates the
-/// EFFECTS, so a fix to `doc.zoom.set` turned the gate green and changed nothing
+/// over the same six verb names, calling native `Model` methods, while
+/// `workspace/actions.yaml` declares those verbs as effects. The action corpus
+/// gates the EFFECTS, so a fix there turned the gate green and changed nothing
 /// a user could see: the gate was testing a road nobody drove. The three
-/// switches had also drifted from the workspace and from each other
-/// (`fit_active_artboard` used `document.artboards.first` where actions.yaml
-/// uses `active_document.current_artboard`, i.e. the topmost PANEL-SELECTED
-/// artboard; the keyboard route had no `fit_in_window` arm at all).
+/// switches had also drifted from the workspace and from each other.
 ///
 /// Collecting them here is the precondition for testing them: none of the three
 /// was callable from a test — each is a `private func` on a SwiftUI view or an
@@ -59,12 +54,8 @@ public enum ViewActions {
     /// the SAME dispatcher `test_fixtures/actions/view_state.json` drives, so the
     /// gated road and the driven road are one road.
     ///
-    /// The artboards-panel selection is read off the model's own state store,
-    /// because `fit_active_artboard`'s effect args resolve
-    /// `active_document.current_artboard` — "the topmost panel-selected
-    /// artboard, else the first" (ARTBOARDS.md §Selection semantics). All three
-    /// call sites get that rule for free; none of them reached for the selection
-    /// before, so Cmd+0 fitted the first board however the panel stood.
+    /// The artboards-panel selection is read off the model's own state store, so
+    /// every call site hands the action the same `active_document`.
     public static func dispatch(_ name: String, model: Model) {
         LayersPanel.dispatchYamlAction(name, model: model,
                                        artboardsPanelSelection:
@@ -74,10 +65,8 @@ public enum ViewActions {
 
 /// The Artboards panel's selected ids, read off the model's own state store.
 ///
-/// Hoisted out of ``ViewActions/dispatch`` because centring at document-open
-/// needs the same answer: `Model.centerViewOnCurrentArtboard` resolves
-/// `active_document.current_artboard`, and every one of its call sites used to
-/// get `artboards.first` instead for want of two lines of store lookup.
+/// Hoisted out of ``ViewActions/dispatch`` because the callers of
+/// `Model.centerViewOnCurrentArtboard` hand it the same answer.
 public func artboardsPanelSelectionIds(_ model: Model) -> [String] {
     (model.stateStore
         .getPanelState(artboardsPanelScope)["artboards_panel_selection"]

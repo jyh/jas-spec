@@ -303,7 +303,6 @@ public enum ToolOptionsDispatch: Equatable {
     /// ``PanelKind`` by ``panelIdToKind``). e.g. magic_wand → magic_wand.
     case panel(String)
     /// ``tool_options_action`` → dispatch this named view action.
-    /// e.g. hand → fit_active_artboard, zoom → zoom_to_actual_size.
     case action(String)
     /// ``tool_options_dialog`` → open this dialog id via the dialog path.
     /// e.g. paintbrush → paintbrush_tool_options.

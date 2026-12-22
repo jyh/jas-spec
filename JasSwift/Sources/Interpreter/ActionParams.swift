@@ -16,11 +16,7 @@ import Foundation
 /// expression evaluator yields null, `evalNumber` coerces null to 0, and the
 /// effect reads 0 — a value the workspace never declared and which is silently
 /// WRONG rather than inert. That is exactly what happened to `zoom_in` /
-/// `zoom_out` from the keyboard and the menu: the declared `-1` sentinel that
-/// means "anchor at the viewport centre" never reached `doc.zoom.apply`, so the
-/// zoom anchored at the document origin's screen position instead of at what
-/// the artist was looking at (RULED 2026-07-27, transcripts/ZOOM_TOOL.md
-/// "the DEFAULT ZOOM ANCHOR is the viewport centre").
+/// `zoom_out` from the keyboard and the menu.
 ///
 /// Precedence: a key the caller SUPPLIED always wins, including when the value
 /// it supplied is `NSNull` — an explicit null is a real argument and the

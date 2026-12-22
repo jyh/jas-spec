@@ -520,8 +520,8 @@ public class Model: ObservableObject {
     /// not view state.
     public var onActiveToolChange: ((String) -> Void)?
     @Published public var panelStateVersion: Int = 0
-    /// A keyboard-initiated tool-selection request (a shortcut, or the
-    /// Space→Hand pass-through). Unlike a YAML store write (whose toolbar
+    /// A keyboard-initiated tool-selection request (a shortcut). Unlike a
+    /// YAML store write (whose toolbar
     /// re-render goes through stateStore.get + panelStateVersion) or an
     /// AppKit @Binding write from the canvas responder, this is a RELIABLE
     /// @Published channel the toolbar view observes via `.onChange` to set
@@ -557,16 +557,13 @@ public class Model: ObservableObject {
     /// exited by Alt-clicking MASK_PREVIEW again (or Escape in a
     /// future increment). OPACITY.md §Preview interactions.
     @Published public var maskIsolationPath: [Int]? = nil
-    /// Per-document view state (per ZOOM_TOOL.md §State persistence).
-    /// Persists across tab switches within a session; reset to
-    /// defaults on document open. Not serialized to disk in Phase 1.
+    /// Per-document view state (per ZOOM_TOOL.md §State persistence): the
+    /// zoom, and the document origin's position on the canvas.
     @Published public var zoomLevel: Double = 1.0
     @Published public var viewOffsetX: Double = 0.0
     @Published public var viewOffsetY: Double = 0.0
     /// Canvas viewport dimensions in screen-space pixels. Updated by
-    /// the canvas widget on layout / resize. Read by doc.zoom.fit_*
-    /// effects to compute the new zoom factor that fits a rect into
-    /// the visible canvas area. Defaults match
+    /// the canvas widget on layout / resize. Defaults match
     /// workspace/layout.yaml's canvas_pane default_position.
     @Published public var viewportW: Double = 888.0
     @Published public var viewportH: Double = 900.0
@@ -708,60 +705,14 @@ public class Model: ObservableObject {
         self.document = document
         self.savedDocument = document
         self.filename = filename ?? freshFilename()
-        // NOTE: the view starts at the IDENTITY transform (zoom 1, offset 0) —
-        // `Model.init` does NOT center. This matches the cross-app convention
-        // (Rust `Model::new` / OCaml / Python all build an identity-view model)
-        // so a bare Model is screen==doc for the gesture / action / artboard
-        // test seams. View centering on document-open (ZOOM_TOOL.md
-        // §Document-open) happens at the canvas/app layer instead, like Rust's
-        // TabState: `WorkspaceState.addCanvas` + `Session` restore center with
-        // the default viewport, and `CanvasSubwindow`'s first draw re-centers
-        // with the real viewport (before it renders any layer, so no flash).
+        // NOTE: `Model.init` leaves the view at the IDENTITY transform (zoom 1,
+        // offset 0). This matches the cross-app convention (Rust `Model::new` /
+        // OCaml / Python all build an identity-view model) so a bare Model is
+        // screen==doc for the gesture / action / artboard test seams.
     }
 
-    /// Center the canvas view on the current artboard using the
-    /// stored viewportW / viewportH. If the artboard fits at the
-    /// current zoom, set pan to center it; otherwise fall through to
-    /// `fit_active_artboard` semantics (which DOES write zoomLevel).
-    /// Per ZOOM_TOOL.md §Document-open behavior.
-    ///
-    /// `artboardsPanelSelection` is the Artboards panel's selected ids — what
-    /// `active_document.current_artboard` resolves against (ARTBOARDS.md
-    /// §Selection semantics). It is a REQUIRED parameter rather than a
-    /// defaulted one: this method used to reach for `document.artboards.first`,
-    /// which is the same answer only while nothing is panel-selected, and a
-    /// default would let a call site silently keep the old behaviour. Callers
-    /// read it with `artboardsPanelSelectionIds(model)`; pass `[]` only where
-    /// there genuinely is no panel yet.
-    ///
-    /// NO LOCAL COPIES OF THE VIEWPORT PREFERENCES. The fit branch delegates to
-    /// `fitRectIntoViewport` — the same primitive `doc.zoom.fit_rect` and
-    /// `fit_active_artboard` run — which reads `min_zoom` / `max_zoom` from the
-    /// workspace, and takes its padding from `fit_padding_px`. It previously
-    /// carried `let pad = 20.0` and `min(max(zFit, 0.1), 64.0)`: literal copies
-    /// that agreed with `workspace/preferences.yaml` only because the shipped
-    /// values happen to be those numbers. Mirrors Rust
-    /// `Model::center_view_on_current_artboard`.
-    public func centerViewOnCurrentArtboard(artboardsPanelSelection: [String]) {
-        guard let ab = currentArtboard(document.artboards,
-                                       selection: artboardsPanelSelection)
-        else { return }
-        guard viewportW > 0, viewportH > 0 else { return }
-        let abW = Double(ab.width)
-        let abH = Double(ab.height)
-        let abX = Double(ab.x)
-        let abY = Double(ab.y)
-        let fits = abW * zoomLevel <= viewportW
-            && abH * zoomLevel <= viewportH
-        if fits {
-            viewOffsetX = viewportW / 2.0 - (abX + abW / 2.0) * zoomLevel
-            viewOffsetY = viewportH / 2.0 - (abY + abH / 2.0) * zoomLevel
-        } else {
-            fitRectIntoViewport(
-                model: self, x: abX, y: abY, w: abW, h: abH,
-                padding: readPrefNumber("fit_padding_px", default: 20.0))
-        }
-    }
+    // excised for O96: VIEWPORT S1
+    public func centerViewOnCurrentArtboard(artboardsPanelSelection: [String]) {}
 
     public func markSaved() {
         // OP_LOG.md §9: record the current journal cursor as the on-disk
@@ -771,18 +722,6 @@ public class Model: ObservableObject {
         savedDocument = document
         objectWillChange.send()
     }
-
-    // The six View verbs (zoom in / out / actual size, fit active artboard /
-    // all artboards / in window) used to live here as native methods with
-    // Swift-side copies of zoom_step 1.2, min / max zoom 0.1 / 64.0 and fit
-    // padding 20.0, plus `document.artboards.first` where the workspace says
-    // `active_document.current_artboard`, plus a `w > 0` guard that made Fit in
-    // Window a no-op on an empty document instead of the spec's 100%-centred.
-    // They are DELETED: every user path now dispatches the YAML action through
-    // ``ViewActions``, which is what the action corpus gates (RULED 2026-07-27,
-    // transcripts/ZOOM_TOOL.md, "Swift's MENU AND KEYBOARD must route through
-    // the YAML pipeline"). `viewVerbsHaveNoNativeReimplementation` keeps them
-    // from coming back by name.
 
     public func onDocumentChanged(_ callback: @escaping (Document) -> Void) {
         listeners.append(callback)

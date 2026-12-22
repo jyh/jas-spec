@@ -171,11 +171,8 @@ public extension WorkspaceState {
                 continue
             }
             let model = Model(document: doc, filename: tab.filename)
-            // Center on the active artboard at restore time (default
-            // viewport); Model.init leaves the identity view per the
-            // cross-app convention, so the app layer centers here (mirrors
-            // WorkspaceState.addCanvas + Rust TabState). The canvas first
-            // draw re-centers with the real viewport.
+            // The view a restored document opens with is set here, at the app
+            // layer (mirrors WorkspaceState.addCanvas + Rust TabState).
             model.centerViewOnCurrentArtboard(
                 artboardsPanelSelection: artboardsPanelSelectionIds(model))
             loaded.append(CanvasEntry(model: model))

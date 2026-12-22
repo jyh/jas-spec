@@ -10,9 +10,8 @@ import Foundation
 /// because a MISSING field means a real change would not repaint (a stale-canvas
 /// bug), while an EXTRA field only costs a harmless redundant repaint. Interactive
 /// changes that already invalidate directly (tool-overlay updates during a
-/// gesture via the requestUpdate closure; pan/zoom via applyNavIntent /
-/// runViewAction) are intentionally out of scope here — they repaint through
-/// their own `needsDisplay` path, not through updateNSView.
+/// gesture via the requestUpdate closure) are intentionally out of scope here —
+/// they repaint through their own `needsDisplay` path, not through updateNSView.
 struct CanvasRenderSignature: Equatable {
     /// Identity of the active model — distinguishes two tabs whose independent
     /// generation counters could otherwise collide at the same value.
