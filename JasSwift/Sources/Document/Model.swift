@@ -711,8 +711,42 @@ public class Model: ObservableObject {
         // screen==doc for the gesture / action / artboard test seams.
     }
 
-    // excised for O96: VIEWPORT S1
-    public func centerViewOnCurrentArtboard(artboardsPanelSelection: [String]) {}
+    /// The view a document opens with (viewport spec S1.4): the current
+    /// artboard centred at level 1 when it fits the viewport with no margin,
+    /// otherwise fitted as `fit_active_artboard` fits it. Nothing to do
+    /// without an artboard or a measured viewport.
+    ///
+    /// `WorkspaceState.addCanvas` and `restoreSession` call this before any
+    /// canvas has a size, so against the viewport's default size; the canvas
+    /// calls ``openViewAtFirstReport(artboardsPanelSelection:)`` once it has
+    /// one, and that is the view the document opens with.
+    public func centerViewOnCurrentArtboard(artboardsPanelSelection: [String]) {
+        guard viewportIsMeasured,
+              let artboard = currentArtboard(document.artboards, selection: artboardsPanelSelection)
+        else { return }
+        if artboard.width <= viewportW && artboard.height <= viewportH {
+            viewTriple = ViewTriple(zoom: 1,
+                                    offsetX: (viewportW - artboard.width) / 2 - artboard.x,
+                                    offsetY: (viewportH - artboard.height) / 2 - artboard.y)
+        } else {
+            zoomLevel = 1
+            fitView((artboard.x, artboard.y, artboard.width, artboard.height),
+                    margin: readPrefNumber("fit_padding_px", default: 20))
+        }
+    }
+
+    /// Whether a canvas has reported its size for this document. The viewport
+    /// fields cannot say so: they start at the layout's default size, not at 0.
+    private var canvasHasReported = false
+
+    /// Called by the canvas after it writes its size. The first call takes the
+    /// opening view; a resize, or the document's tab coming back to the front,
+    /// keeps the view the document has.
+    func openViewAtFirstReport(artboardsPanelSelection: [String]) {
+        guard !canvasHasReported else { return }
+        canvasHasReported = true
+        centerViewOnCurrentArtboard(artboardsPanelSelection: artboardsPanelSelection)
+    }
 
     public func markSaved() {
         // OP_LOG.md §9: record the current journal cursor as the on-disk

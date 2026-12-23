@@ -466,6 +466,19 @@ final class YamlTool: CanvasTool {
         return true
     }
 
+    /// The table's `on_keyup`, for the one key a table names there: Alt
+    /// (either Option key), which the Zoom tool's cursor follows. The canvas
+    /// calls this when Option goes up; every other key-up is left alone.
+    func onKeyUp(_ ctx: ToolContext, keyCode: UInt16) -> Bool {
+        guard keyCode == 58 || keyCode == 61, !spec.handler("on_keyup").isEmpty else { return false }
+        dispatch("on_keyup",
+                 payload: ["type": "keyup", "key": "Alt",
+                           "modifiers": ["shift": false, "alt": false, "ctrl": false, "meta": false]],
+                 model: ctx.model)
+        ctx.requestUpdate()
+        return true
+    }
+
     func drawOverlay(_ ctx: ToolContext, _ cgCtx: CGContext) {
         if spec.overlay.isEmpty { return }
         let _reg = registerDocument(ctx.model.document)

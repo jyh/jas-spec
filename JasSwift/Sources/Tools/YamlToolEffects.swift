@@ -966,32 +966,112 @@ func buildYamlToolEffects(model: Model) -> [String: PlatformEffect] {
         return nil
     }
 
-    // excised for O96: VIEWPORT S1
-    effects["doc.zoom.apply"] = { _, _, _ in nil }
+    // The view effects (spec_inputs/VIEWPORT-interaction-spec.md). They write
+    // the model's three view fields and nothing else: no document, no undo
+    // step (S1.5). The arithmetic is in Document/ModelView.swift.
 
-    // excised for O96: VIEWPORT S1
-    effects["doc.zoom.set"] = { _, _, _ in nil }
+    // doc.zoom.apply — { factor, anchor_x?, anchor_y? }. An anchor coordinate
+    // is absent when it is not a number or is negative (B2), on its own axis.
+    effects["doc.zoom.apply"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        func anchor(_ key: String) -> Double? {
+            guard case .number(let n) = evalExprAsValue(args[key], store: store, ctx: ctx), n >= 0
+            else { return nil }
+            return n
+        }
+        let factor = evalNumber(args["factor"], store: store, ctx: ctx)
+        guard factor > 0 else { return nil }
+        model.zoomView(by: factor, anchorX: anchor("anchor_x"), anchorY: anchor("anchor_y"))
+        return nil
+    }
 
-    // excised for O96: VIEWPORT S2
-    effects["doc.zoom.set_full"] = { _, _, _ in nil }
+    // doc.zoom.set — { level }: the level, about the viewport's centre.
+    effects["doc.zoom.set"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let level = evalNumber(args["level"], store: store, ctx: ctx)
+        guard level > 0 else { return nil }
+        model.setViewLevel(level)
+        return nil
+    }
 
-    // excised for O96: VIEWPORT S2
-    effects["doc.zoom.scrubby"] = { _, _, _ in nil }
+    // doc.zoom.set_full — { zoom, offset_x, offset_y }: put a view back, as
+    // Escape does with the one a tool took at the press.
+    effects["doc.zoom.set_full"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        let zoom = evalNumber(args["zoom"], store: store, ctx: ctx)
+        guard zoom > 0 else { return nil }
+        model.viewTriple = ViewTriple(
+            zoom: zoom,
+            offsetX: evalNumber(args["offset_x"], store: store, ctx: ctx),
+            offsetY: evalNumber(args["offset_y"], store: store, ctx: ctx))
+        return nil
+    }
 
-    // excised for O96: VIEWPORT S3
-    effects["doc.pan.apply"] = { _, _, _ in nil }
+    // doc.zoom.scrubby — { press_x, press_y, cursor_x, cursor_y, alt_held,
+    // alt_at_press }. The view at the press, which the tool keeps in its own
+    // state, zoomed about the press point by the WHOLE horizontal travel (B7);
+    // the direction flips when exactly one of the two Alts is set (B6).
+    effects["doc.zoom.scrubby"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        func num(_ v: Any?) -> Double { evalNumber(v, store: store, ctx: ctx) }
+        let atPress = ViewTriple(zoom: num("tool.zoom.initial_zoom"),
+                                 offsetX: num("tool.zoom.initial_offx"),
+                                 offsetY: num("tool.zoom.initial_offy"))
+        guard atPress.zoom > 0 else { return nil }
+        let pressX = num(args["press_x"])
+        let flipped = evalBool(args["alt_held"], store: store, ctx: ctx)
+            != evalBool(args["alt_at_press"], store: store, ctx: ctx)
+        let sign = flipped ? -1.0 : 1.0
+        let dx = num(args["cursor_x"]) - pressX
+        let factor = exp(sign * dx / readPrefNumber("scrubby_zoom_gain", default: 144))
+        model.viewTriple = atPress.zoomed(by: factor, about: pressX, num(args["press_y"]))
+        return nil
+    }
 
-    // excised for O96: VIEWPORT S1
-    effects["doc.zoom.fit_rect"] = { _, _, _ in nil }
+    // doc.pan.apply — { press_x, press_y, cursor_x, cursor_y, initial_offx,
+    // initial_offy }: the offsets at the press plus the whole travel.
+    effects["doc.pan.apply"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        func num(_ key: String) -> Double { evalNumber(args[key], store: store, ctx: ctx) }
+        model.viewTriple = ViewTriple(
+            zoom: model.zoomLevel,
+            offsetX: num("initial_offx") + (num("cursor_x") - num("press_x")),
+            offsetY: num("initial_offy") + (num("cursor_y") - num("press_y")))
+        return nil
+    }
 
-    // excised for O96: VIEWPORT S2
-    effects["doc.zoom.fit_marquee"] = { _, _, _ in nil }
+    // doc.zoom.fit_rect — { rect_x, rect_y, rect_w, rect_h, padding }. With no
+    // artboard the action's four expressions are null, so the width reads 0
+    // and nothing changes (A6).
+    effects["doc.zoom.fit_rect"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        func num(_ key: String) -> Double { evalNumber(args[key], store: store, ctx: ctx) }
+        model.fitView((num("rect_x"), num("rect_y"), num("rect_w"), num("rect_h")),
+                      margin: num("padding"))
+        return nil
+    }
 
-    // excised for O96: VIEWPORT S1
-    effects["doc.zoom.fit_elements"] = { _, _, _ in nil }
+    // doc.zoom.fit_marquee — { press_x, press_y, cursor_x, cursor_y }.
+    effects["doc.zoom.fit_marquee"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        func num(_ key: String) -> Double { evalNumber(args[key], store: store, ctx: ctx) }
+        model.fitViewToMarquee(num("press_x"), num("press_y"), num("cursor_x"), num("cursor_y"))
+        return nil
+    }
 
-    // excised for O96: VIEWPORT S1
-    effects["doc.zoom.fit_all_artboards"] = { _, _, _ in nil }
+    // doc.zoom.fit_elements — { padding }.
+    effects["doc.zoom.fit_elements"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        model.fitViewToElements(margin: evalNumber(args["padding"], store: store, ctx: ctx))
+        return nil
+    }
+
+    // doc.zoom.fit_all_artboards — { padding }.
+    effects["doc.zoom.fit_all_artboards"] = { spec, ctx, store in
+        guard let args = spec as? [String: Any] else { return nil }
+        model.fitViewToAllArtboards(margin: evalNumber(args["padding"], store: store, ctx: ctx))
+        return nil
+    }
 
     // doc.path.smooth_at_cursor — { x, y, radius?, fit_error? }.
     // Iterates selected unlocked Paths, finds the contiguous flat

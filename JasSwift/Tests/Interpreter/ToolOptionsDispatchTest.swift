@@ -52,10 +52,14 @@ import Testing
 }
 
 @Test func resolveToolOptionsReadsActionFromBundle() {
+    // hand → fit_active_artboard, zoom → zoom_to_actual_size,
     // artboard → fit_all_artboards: the view-action arm the
     // old native path never dispatched.
     let tools = WorkspaceData.load()?.data["tools"] as? [String: Any] ?? [:]
-    // excised for O96: VIEWPORT S4 (the Hand and Zoom rows)
+    #expect(resolveToolOptions(tools: tools, activeTool: "hand")
+            == .action("fit_active_artboard"))
+    #expect(resolveToolOptions(tools: tools, activeTool: "zoom")
+            == .action("zoom_to_actual_size"))
     #expect(resolveToolOptions(tools: tools, activeTool: "artboard")
             == .action("fit_all_artboards"))
 }

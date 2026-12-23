@@ -1457,31 +1457,8 @@ private func magicWandStateDefaults(_ store: StateStore) {
 
 // MARK: - doc.zoom.* and doc.pan.apply
 
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomSetAnchorsAtViewportCentre() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomSetLeavesPanAloneWhenViewportUnmeasured() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomSetClampsToMinMax() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomSetFull() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomApplyAnchorsAtCursor() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomApplyDefaultAnchorIsViewportCentre() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomApplyDefaultAnchorFallsBackWhenViewportUnmeasured() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomApplyClampsAtMax() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docPanApplyTranslatesByDragDelta() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docPanApplyIsIdempotent() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomFitRectCentersAndScales() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomFitMarqueeBelowThresholdIsNoop() {}
-
-@Test(.disabled("excised for O96 VIEWPORT")) func docZoomFitAllArtboardsUnionsRectangles() {}
+// The nine view effects are tested through the actions and the two tools that
+// call them, from the interaction spec's 64 events: Tests/Viewport/.
 
 // MARK: - doc.artboard.* effects (ARTBOARD_TOOL.md)
 

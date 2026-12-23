@@ -2986,6 +2986,9 @@ class CanvasNSView: NSView {
                 }
             }
             window?.invalidateCursorRects(for: self)
+            // Entering the Zoom tool resets its `alt_held`; Option may be down.
+            if currentTool == .zoom { followAlt(NSEvent.modifierFlags.contains(.option)) }
+            refreshViewportCursor()
         }
     }
 
@@ -3138,11 +3141,9 @@ class CanvasNSView: NSView {
         case .typeOnPath:
             return makeTypeOnPathCursor()
         case .hand:
-            // excised for O96: VIEWPORT S4
-            return NSCursor.crosshair
+            return (viewportCursor ?? .openHand).cursor
         case .zoom:
-            // excised for O96: VIEWPORT S4
-            return NSCursor.crosshair
+            return (viewportCursor ?? .zoomIn(greyed: false)).cursor
         case .artboard:
             // Artboard cursor is dynamic per ARTBOARD_TOOL.md
             // §Cursor states — varies based on hover_kind / mode /
@@ -3333,7 +3334,10 @@ class CanvasNSView: NSView {
             hitTestHandle: { [weak self] pos in self?.hitTestHandle(pos) },
             hitTestText: { [weak self] pos in self?.hitTestText(pos) },
             hitTestPathCurve: { [weak self] x, y in self?.hitTestPathCurve(x, y) },
-            requestUpdate: { [weak self] in self?.needsDisplay = true },
+            requestUpdate: { [weak self] in
+                self?.needsDisplay = true
+                self?.refreshViewportCursor()
+            },
             drawElementOverlay: { [weak self] ctx, elem, kind in
                 let doc = self?.controller?.document ?? Document()
                 drawElementOverlay(ctx, elem, kind: kind,
@@ -3370,7 +3374,6 @@ class CanvasNSView: NSView {
             let cw = Double(bounds.width)
             let ch = Double(bounds.height)
             if cw > 0 && ch > 0 {
-                // excised for O96: VIEWPORT S1
                 // Dedupe: @Published fires on every assignment, even
                 // when the new value equals the old. Without these
                 // guards, every canvas redraw publishes a Model
@@ -3380,6 +3383,9 @@ class CanvasNSView: NSView {
                 // library swatches.
                 if model.viewportW != cw { model.viewportW = cw }
                 if model.viewportH != ch { model.viewportH = ch }
+                // The view the document opens with, now that it has a size.
+                model.openViewAtFirstReport(
+                    artboardsPanelSelection: artboardsPanelSelectionIds(model))
             }
         }
         // Apply view transform: zoom + pan. Layers 2-9 draw in
@@ -3528,6 +3534,9 @@ class CanvasNSView: NSView {
         // skip a redundant repaint. Also refreshes the fingerprint after direct
         // (gesture / tool-overlay) invalidations that bypass updateNSView.
         lastRenderSignature = currentRenderSignature()
+        // A level changed by a chord, the menu or the wheel can grey the Zoom
+        // cursor with no tool event.
+        refreshViewportCursor()
     }
 
     // MARK: - Hit tests
@@ -3752,8 +3761,25 @@ class CanvasNSView: NSView {
                     super.keyDown(with: event)
                 }
             default:
-                // excised for O96: VIEWPORT S4
-                // excised for O96: VIEWPORT S3
+                let hasControl = event.modifierFlags.contains(.control)
+                // The five view chords (viewport spec S4.2), Cmd standing for
+                // the table's Ctrl. The View menu's key equivalents normally
+                // take them first; this is the canvas's own route.
+                if hasCmd, !hasControl, let model = controller?.model,
+                   let resolved = resolveKeyChord(KeyChord(
+                       key: chars, ctrl: true, shift: hasShift,
+                       alt: event.modifierFlags.contains(.option))),
+                   ViewActions.owns(resolved.action) {
+                    ViewActions.dispatch(resolved.action, model: model)
+                    needsDisplay = true
+                    return
+                }
+                // Space borrows the Hand (S3.4). An in-place text editor took
+                // the key above, as a character.
+                if chars == " ", !hasCmd, !hasControl {
+                    spacePressed(isRepeat: event.isARepeat)
+                    return
+                }
                 // Tool selection is driven by the shared bundle
                 // `shortcuts` table (TESTING_STRATEGY.md §5 rec 3,
                 // Phase 2b): the per-key tool switch was deleted and
@@ -3785,6 +3811,8 @@ class CanvasNSView: NSView {
                        resolved.action == "select_tool",
                        let toolStr = resolved.params["tool"]?.string,
                        let tool = toolFromYamlString(toolStr) {
+                        // While Space is held a tool's letter does nothing.
+                        if spaceIsDown { return }
                         // Drive tool selection through the shared store, the
                         // SAME path the tool-alternates flyout uses: write
                         // active_tool and bump panelStateVersion so the
@@ -3830,14 +3858,155 @@ class CanvasNSView: NSView {
     }
 
     override func keyUp(with event: NSEvent) {
-        // excised for O96: VIEWPORT S3
+        if spaceIsDown, event.charactersIgnoringModifiers == " " {
+            spaceReleased()
+            return
+        }
         if let ctx = toolContext, activeTool.onKeyUp(ctx, keyCode: event.keyCode) {
             return
         }
         super.keyUp(with: event)
     }
 
+    // MARK: - Space borrows the Hand (viewport spec S3.4)
+
+    /// Space is held, as far as this canvas has been told.
+    private var spaceIsDown = false
+    /// The tool to give back; nil when Space borrowed nothing.
+    private var toolUnderSpace: Tool?
+    /// Space came up during the drag: give the tool back at its release.
+    private var giveBackAtRelease = false
+    /// The left button is down in this canvas.
+    private var buttonIsDown = false
+
+    private var liveTool: Tool { onToolRead?() ?? currentTool }
+
+    /// A repeat never borrows, so a Space still held when the application gets
+    /// the keyboard back does nothing until it is pressed again (B15). A press
+    /// during another tool's drag is ignored for as long as it is held (B13).
+    private func spacePressed(isRepeat: Bool) {
+        guard !isRepeat, !spaceIsDown else { return }
+        spaceIsDown = true
+        if giveBackAtRelease {
+            giveBackAtRelease = false
+            return
+        }
+        guard !buttonIsDown, liveTool != .hand else { return }
+        toolUnderSpace = liveTool
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(keyboardWasLost),
+                           name: NSApplication.didResignActiveNotification, object: nil)
+        if let window {
+            center.addObserver(self, selector: #selector(keyboardWasLost),
+                               name: NSWindow.didResignKeyNotification, object: window)
+        }
+        switchTool(to: .hand)
+    }
+
+    private func spaceReleased() {
+        spaceIsDown = false
+        if buttonIsDown && toolUnderSpace != nil {
+            giveBackAtRelease = true
+        } else {
+            giveToolBack()
+        }
+    }
+
+    private func giveToolBack() {
+        giveBackAtRelease = false
+        guard let tool = toolUnderSpace else { return }
+        toolUnderSpace = nil
+        NotificationCenter.default.removeObserver(
+            self, name: NSApplication.didResignActiveNotification, object: nil)
+        NotificationCenter.default.removeObserver(
+            self, name: NSWindow.didResignKeyNotification, object: nil)
+        switchTool(to: tool)
+    }
+
+    /// The Space key-up will not come here: give the tool back now.
+    @objc private func keyboardWasLost() {
+        spaceIsDown = false
+        giveToolBack()
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { keyboardWasLost() }
+        return resigned
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow !== window { keyboardWasLost() }
+    }
+
+    /// Switch the tool here at once, and tell the toolbar. `onToolChange` and
+    /// `currentTool` move the canvas (and its cursor) now; `requestTool` is
+    /// the channel the toolbar reliably re-renders from (see
+    /// ``selectToolByYamlId(_:fallback:)``), and it arrives a moment later.
+    private func switchTool(to tool: Tool) {
+        controller?.model.requestTool(yamlToolString(tool))
+        onToolChange?(tool)
+        currentTool = tool
+        needsDisplay = true
+    }
+
+    // MARK: - The Zoom and Hand cursors (viewport spec S4.4)
+
+    /// The cursor last shown, so an unchanged one costs nothing.
+    private var shownViewportCursor: ViewportCursor?
+
+    /// The active tool's viewport cursor; nil for every other tool.
+    var viewportCursor: ViewportCursor? {
+        guard let model = controller?.model, let tool = tools[liveTool] as? YamlTool else { return nil }
+        let mode = tool.toolState("mode") as? String ?? "idle"
+        switch liveTool {
+        case .hand:
+            return mode == "panning" ? .closedHand : .openHand
+        case .zoom:
+            return .zoom(mode: mode, moved: tool.toolState("moved") as? Bool ?? false,
+                         altHeld: tool.toolState("alt_held") as? Bool ?? false,
+                         level: model.zoomLevel)
+        default:
+            return nil
+        }
+    }
+
+    /// Show the viewport cursor if it changed. Cursor rects are only looked at
+    /// when the mouse moves, and not at all during a drag, so the cursor is
+    /// also set directly while the pointer is this canvas's.
+    private func refreshViewportCursor() {
+        let now = viewportCursor
+        guard now != shownViewportCursor else { return }
+        shownViewportCursor = now
+        guard let window else { return }
+        window.invalidateCursorRects(for: self)
+        let pointer = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        if let now, window.isKeyWindow, buttonIsDown || bounds.contains(pointer) {
+            now.cursor.set()
+        }
+    }
+
+    /// Option went down or up: AppKit reports it here, never as a key event.
+    override func flagsChanged(with event: NSEvent) {
+        followAlt(event.modifierFlags.contains(.option))
+        super.flagsChanged(with: event)
+    }
+
+    /// Hand the Zoom tool's table the Alt key's down or up, with no mouse move
+    /// needed for its cursor to follow.
+    private func followAlt(_ down: Bool) {
+        guard liveTool == .zoom, let ctx = toolContext, let zoom = tools[.zoom] as? YamlTool,
+              down != (zoom.toolState("alt_held") as? Bool ?? false) else { return }
+        if down {
+            _ = zoom.onKeyEvent(ctx, "Alt", KeyMods(alt: true))
+        } else {
+            _ = zoom.onKeyUp(ctx, keyCode: 58)
+        }
+    }
+
     override func mouseDown(with event: NSEvent) {
+        buttonIsDown = true
         onFocus?()
         window?.makeFirstResponder(self)
         guard let ctx = toolContext else { return }
@@ -4003,8 +4172,53 @@ class CanvasNSView: NSView {
         JasCommands.runDeleteSelection(model)
     }
 
-    // excised for O96: VIEWPORT S4
-    override func scrollWheel(with event: NSEvent) {}
+    // MARK: - The wheel (viewport spec S4.1)
+
+    /// How far one wheel notch pans, in canvas pixels. The spec leaves the
+    /// distance open (B11).
+    private static let wheelNotch = 40.0
+    /// Points a trackpad has scrolled with Alt since its last whole notch.
+    private var altScrollTravel = 0.0
+
+    override func scrollWheel(with event: NSEvent) {
+        let alt = event.modifierFlags.contains(.option)
+        // The glide after a trackpad flick would go on zooming by itself.
+        if alt && !event.momentumPhase.isEmpty { return }
+        wheelMoved(deltaY: Double(event.scrollingDeltaY), precise: event.hasPreciseScrollingDeltas,
+                   flags: event.modifierFlags, at: convert(event.locationInWindow, from: nil))
+    }
+
+    /// One wheel event, with any tool active; positive `deltaY` is up. A plain
+    /// wheel sends one event a notch, with an accelerated line count, so an
+    /// event is one notch whatever its count. A `precise` device sends points:
+    /// they pan as they are, and `wheelNotch` of them make one Alt notch.
+    func wheelMoved(deltaY: Double, precise: Bool, flags: NSEvent.ModifierFlags, at point: NSPoint) {
+        guard let model = controller?.model, deltaY != 0 else { return }
+        let direction = deltaY > 0 ? 1.0 : -1.0
+        if flags.contains(.option) {
+            var steps = 1
+            if precise {
+                if altScrollTravel * deltaY < 0 { altScrollTravel = 0 }
+                altScrollTravel += deltaY
+                steps = Int(abs(altScrollTravel) / Self.wheelNotch)
+                altScrollTravel -= direction * Double(steps) * Self.wheelNotch
+            }
+            for _ in 0..<steps {
+                LayersPanel.dispatchYamlAction(
+                    direction > 0 ? "zoom_in" : "zoom_out", model: model,
+                    params: ["anchor_x": Double(point.x), "anchor_y": Double(point.y)])
+            }
+        } else {
+            altScrollTravel = 0
+            let distance = precise ? deltaY : direction * Self.wheelNotch
+            if flags.contains(.command) {
+                model.viewOffsetX += distance
+            } else {
+                model.viewOffsetY += distance
+            }
+        }
+        needsDisplay = true
+    }
 
     override func mouseMoved(with event: NSEvent) {
         guard let ctx = toolContext else { return }
@@ -4034,6 +4248,9 @@ class CanvasNSView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        buttonIsDown = false
+        // After the drag has ended in the Hand: Space came up during it.
+        defer { if giveBackAtRelease { giveToolBack() } }
         guard let ctx = toolContext else { return }
         let pt = convert(event.locationInWindow, from: nil)
         let shift = event.modifierFlags.contains(.shift)

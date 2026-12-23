@@ -5041,8 +5041,7 @@ private func assertGestureTest(_ tc: [String: Any]) {
 }
 
 /// The viewport cases of `gestureCorpus` (O96 VIEWPORT).
-@Test(.disabled("excised for O96 VIEWPORT: re-enable after synthesis"))
-func gestureCorpusViewportSubset() throws {
+@Test func gestureCorpusViewportSubset() throws {
     try gestureCorpusRun(.viewportSubset)
 }
 
@@ -6757,8 +6756,7 @@ private let seedFloor = 20
 }
 
 /// The viewport cases of `actionCorpus` (O96 VIEWPORT).
-@Test(.disabled("excised for O96 VIEWPORT: re-enable after synthesis"))
-func actionCorpusViewportSubset() throws {
+@Test func actionCorpusViewportSubset() throws {
     try actionCorpusRun(.viewportSubset)
 }
 
