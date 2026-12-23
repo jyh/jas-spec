@@ -40,7 +40,8 @@ CLEAN = "nothing wrong with this line"
 # marks that a reader of `git log` has put between two messages, here or in a sibling; a message can hold any of them
 # (one at a time: two marks in one message can undo each other)
 MARKS = ("@@PATHCOMMIT@@", "@@JASCOMMIT@@", "@@GATESCAN@@", "\x1e", "\x1f")
-BASE = {"paths": "private_paths_history_baseline.tsv", "infra": "infra_names_history_baseline.tsv", "tree": "infra_names_baseline.tsv"}
+BASE = {"paths": "private_paths_history_baseline.tsv", "infra": "infra_names_history_baseline.tsv", "tree": "infra_names_baseline.tsv",
+        "path message": "private_paths_message_baseline.tsv", "name message": "infra_names_message_baseline.tsv"}
 
 
 def gate(tree, name):
@@ -62,6 +63,9 @@ class Words:
         host = trailers._HOST.replace(chr(92), "")
         self.url, self.chat = f"https://{host}/code/session_0123456789abcdef", f"https://{host}/chat/0123456789abcdef"
         self.name = infra.FORBIDDEN[1]
+        # a pointer to a row of a private work list: asked of new text only, and only where the paths gate has the shape
+        self.pointer = f"see {paths._LIST}gate row 9" if hasattr(paths, "NEW_ONLY") else None
+        assert self.pointer is None or (len(paths.scan([("f", self.pointer)], paths.NEW_ONLY)) == 1 and not paths.scan([("f", self.pointer)]))
         self.what = paths.scan([("f", "at " + self.path)])[0][1]
         for g, line in ((paths, "at " + self.path), (paths, self.path), (trailers, self.url), (trailers, self.chat),
                         (trailers, self.key + ": 0"), (trailers, self.key.lower() + ": 0"), (trailers, self.key + " : 0"),
@@ -70,9 +74,10 @@ class Words:
         assert not any(g.scan([("f", "\n".join((CLEAN, *MARKS)))]) for g in (paths, trailers, infra))
         subject = gate(tree, "check_pr_descriptions.py")
         self.lane = next(w for w in subject.lane_words() if subject.subject_scan([("f", f"for {w} only", "body")]))
+        self.listed = hasattr(infra, "load_message_baseline")       # a list of published messages in which a name is accepted
         self.infra, self.line_sha, self.keyed = infra, paths.line_sha, hasattr(paths, "history_key")
         self.path_key = (lambda sha: paths.history_key(sha, "leak.txt", "at " + self.path)) if self.keyed else (lambda sha: (sha[:12], self.what))
-        self.secret = sorted((self.path, self.key, host, self.name, self.key.lower(), self.lane), key=len, reverse=True)
+        self.secret = sorted(filter(None, (self.path, self.key, host, self.name, self.key.lower(), self.lane, self.pointer)), key=len, reverse=True)
 
     def withheld(self, text):
         for w in self.secret:
@@ -95,7 +100,7 @@ class Repo:
         shutil.copytree(os.path.join(tree, ".githooks"), os.path.join(self.W, ".githooks"))
         os.makedirs(os.path.join(self.W, "scripts"))
         for f in os.listdir(os.path.join(tree, "scripts")):
-            if f.startswith("check_") or f.endswith(".tsv") or f == "lane_identity.py":
+            if f.startswith("check_") or f.endswith(".tsv") or f in ("lane_identity.py", "infra_names.py"):
                 shutil.copy2(os.path.join(tree, "scripts", f), os.path.join(self.W, "scripts", f))
         with open(os.path.join(self.W, ".git", "info", "exclude"), "a", encoding="utf-8", newline="") as fh:
             fh.write(".githooks\nscripts\n")
@@ -309,6 +314,190 @@ def clean_accepted_file_name_put_back(r): f = f"notes-{r.w.name}.txt"; put_back(
 def accepted_name_in_another_file(r): return put_back(r, "leak.txt", box(r), "leak.txt", r.w.infra.line_sha(box(r)), to="other.txt")
 
 
+# a pointer to a row of a private work list, in NEW text; and the same line where it was public before
+def pointer_in_a_new_line(r): r.add("a.txt", "one"); r.publish("main"); return r.add("a.txt", f"one\n{r.w.pointer}")
+def pointer_removed_later(r): s = r.add("leak.txt", r.w.pointer); r.drop("leak.txt"); return s
+def pointer_in_a_message(r): return r.add("a.txt", msg="docs: x\n\n" + r.w.pointer)
+def pointer_in_an_edited_line(r): r.add("a.txt", r.w.pointer); r.publish("main"); return r.add("a.txt", r.w.pointer + " and more")
+
+
+def pointer_beside_a_merge(r):
+    """The default branch is taken in, and the merge itself invents a line."""
+    r.branch("f"); r.add("f.txt"); r.publish("f"); r.main(); r.add("m.txt"); r.publish("main"); r.g("checkout", "-q", "f")
+    r.g("merge", "-q", "--no-edit", "--no-commit", "main"); return r.add("f.txt", r.w.pointer), ("origin", "f")
+
+
+def clean_pointer_that_moves(r):
+    """One commit takes the line out of one file and writes it, indented, into another that stood before."""
+    r.add("a.txt", f"one\n{r.w.pointer}\ntwo"); r.add("b.txt", "b"); r.publish("main")
+    with open(os.path.join(r.W, "a.txt"), "w", encoding="utf-8", newline="") as fh:
+        fh.write("one\ntwo\n")
+    r.g("add", "a.txt"); r.add("b.txt", f"b\n    {r.w.pointer}")
+
+
+def clean_pointer_beside_an_edit(r): r.add("a.txt", f"{r.w.pointer}\none"); r.publish("main"); r.add("a.txt", f"{r.w.pointer}\ntwo")
+
+
+def clean_pointer_merged_in(r):
+    r.branch("f"); r.add("f.txt"); r.publish("f"); r.main(); r.add("m.txt", r.w.pointer, "docs: x\n\n" + r.w.pointer); r.publish("main")
+    r.g("checkout", "-q", "f"); r.g("merge", "-q", "--no-edit", "main"); return None, ("origin", "f")
+
+
+def clean_pointer_that_the_mainline_has(r):
+    """A branch writes a line that the default branch got meanwhile: no commit of the branch has it, and it is public."""
+    r.branch("f"); r.add("f.txt"); r.publish("f"); r.main(); r.add("m.txt", r.w.pointer); r.publish("main"); r.g("checkout", "-q", "f")
+    r.add("n.txt", r.w.pointer); return None, ("origin", "f")
+
+
+def clean_pointer_that_moves_on_a_branch(r):
+    """An old branch holds the line and the default branch does not."""
+    r.branch("f"); r.add("a.txt", f"one\n{r.w.pointer}"); r.publish("f"); r.add("b.txt", f"{r.w.pointer}\ntwo"); return None, ("origin", "f")
+
+
+def alone_pointer_over_the_mainline(r):
+    """CI's range, from a branch's old tip to a merge that takes the default branch in, holds the default branch's own commits: they are
+    not charged. The default branch's own push is."""
+    r.branch("f"); old = r.add("f.txt"); r.main(); r.add("m.txt", "at " + r.w.pointer, "docs: x\n\n" + r.w.pointer); r.publish("main"); own = scan_alone(r, r.A + "..HEAD")[0]
+    r.drop("m.txt"); r.publish("main"); r.g("checkout", "-q", "f"); r.g("merge", "-q", "--no-edit", "main"); taken = scan_alone(r, old + "..HEAD")[0]
+    return Alone(([] if own == 1 else [f"the default branch's own push: exit {own}, not 1"]) + ([] if taken == 0 else [f"the default branch taken in: exit {taken}, not 0"]))
+
+
+def clean_pointer_out_and_back(r):
+    """One push takes the line out and puts it back. The branch's published tip holds it, and the default branch does not."""
+    r.branch("f"); r.add("a.txt", f"one\n{r.w.pointer}"); r.publish("f"); r.add("a.txt", "one"); r.add("a.txt", f"one\n{r.w.pointer}\ntwo")
+    return None, ("origin", "f")
+
+
+def both_arms(r, rng):
+    """What each of the two arms says to a range that holds nothing new, as CI asks them."""
+    p = subprocess.run([sys.executable, "scripts/check_private_paths.py", "--range", rng], cwd=r.W, env=ENV, capture_output=True)
+    return Alone(f"{arm}: exit {rc}, not 0" for arm, rc in (("gate_scan", scan_alone(r, rng)[0]), ("--range", p.returncode)) if rc != 0)
+
+
+def alone_pointer_out_and_back_on_the_mainline(r):
+    """The same, read by CI after the default branch received it: then no reference but the range's own start holds the line."""
+    old = r.add("a.txt", f"one\n{r.w.pointer}"); r.publish("main"); r.add("a.txt", "one"); r.add("a.txt", f"one\n{r.w.pointer}\ntwo"); r.publish("main")
+    return both_arms(r, old + "..HEAD")
+
+
+def alone_pointer_that_the_forge_merges(r):
+    """The default branch got the line meanwhile and a branch writes it too. The forge merges, and CI reads the default branch's own push."""
+    r.branch("f"); r.add("f.txt"); r.main(); old = r.add("m.txt", r.w.pointer); r.publish("main"); r.g("checkout", "-q", "f"); r.add("n.txt", r.w.pointer)
+    r.main(); r.g("merge", "-q", "--no-ff", "-m", "docs: a merge", "f"); r.publish("main")
+    return both_arms(r, old + "..HEAD")
+
+
+def alone_pointer_that_an_older_branch_copies(r):
+    """The default branch has dropped the line. A branch from before copies it, and the forge merges: it was public where that branch began."""
+    r.add("a.txt", f"one\n{r.w.pointer}"); r.publish("main"); r.branch("f"); r.add("b.txt", r.w.pointer); r.main(); old = r.add("a.txt", "one"); r.publish("main")
+    r.g("merge", "-q", "--no-ff", "-m", "docs: a merge", "f"); r.publish("main"); return both_arms(r, old + "..HEAD")
+
+
+def alone_pointer_that_the_mainline_dropped_later(r):
+    """A branch takes the default branch in with the line, and the default branch drops it: only the parents of the branch's next commit hold it."""
+    r.branch("f"); r.add("f.txt"); r.publish("f"); old = r.g("rev-parse", "f"); r.main(); r.add("m.txt", r.w.pointer); r.publish("main"); r.g("checkout", "-q", "f")
+    r.g("merge", "-q", "--no-edit", "main"); r.main(); r.add("m.txt", "row 9"); r.publish("main"); r.g("checkout", "-q", "f"); r.add("g.txt", r.w.pointer)
+    got = scan_alone(r, old + "..f")[0]; return Alone([] if got == 0 else [f"exit {got}, not 0"])
+
+
+def alone_pointer_in_a_tag(r):
+    """A new tag's message is new text: through the hook, beside a tag that says the bare row."""
+    wrong = []
+    for name, want, line in (("v1", 0, "see row 9"), ("v2", 1, r.w.pointer)):
+        r.g("tag", "-a", name, "-F", "-", inp=f"a release\n\n{line}\n"); rc, out = r.push("origin", name); there = name in git("-C", r.O, "tag").split()
+        if (rc != 0) != bool(want) or there == bool(want) or (want and ("pre-push REFUSED" not in out or r.w.pointer in out)):
+            wrong.append(f"the tag that {'names the list' if want else 'says the bare row'}: exit {rc}, landed {there}")
+    return Alone(wrong)
+
+
+# accepted by a committed list of MESSAGES, which names a published commit: the scan by itself, for CI reads a range that holds old commits. The message of that
+# commit passes, and nothing else does: no other commit, no file and no header of this one, no finding of another gate; and no commit that origin does not have
+def listed(r, which, s, *row, want, public=True):
+    if public:
+        r.publish("HEAD:main")
+    r.accept(which + " message", s, *row); got = scan_alone(r, r.A + "..HEAD")[0]; return Alone([] if got == want else [f"exit {got}, not {want}"])
+
+
+def alone_listed_path(r): return listed(r, "path", message_path(r), r.w.what, want=0)
+def alone_listed_path_then_another(r): s = message_path(r); r.add("b.txt", msg="docs: x\n\nat " + r.w.path); return listed(r, "path", s, r.w.what, want=1)
+def alone_listed_path_in_its_file_too(r): return listed(r, "path", r.add("leak.txt", "at " + r.w.path, "docs: x\n\nat " + r.w.path), r.w.what, want=1)
+def alone_listed_path_in_its_header_too(r): s = tagged_merge(r, r.w.name, "at " + r.w.path); return listed(r, "path", r.raw(r.g("cat-file", "commit", s) + "\n\nat " + r.w.path), r.w.what, want=1)
+def alone_listed_path_in_a_header_alone(r): return listed(r, "path", tagged_merge(r, r.w.name, "at " + r.w.path), r.w.what, want=1)
+def alone_listed_path_beside_a_url(r): return listed(r, "path", r.add("a.txt", msg=f"docs: x\n\nat {r.w.path}\nsee {r.w.url}"), r.w.what, want=1)
+def alone_listed_path_beside_a_name(r): return listed(r, "path", r.add("a.txt", msg=f"docs: x\n\nat {r.w.path}\n{box(r)}"), r.w.what, want=1)
+def alone_listed_name(r): return listed(r, "name", message_name(r), "BODY", want=0)
+def alone_listed_name_in_the_subject(r): return listed(r, "name", r.add("a.txt", msg="docs: " + box(r)), "SUBJECT", want=0)
+def alone_listed_name_in_the_other_part(r): return listed(r, "name", message_name(r), "SUBJECT", want=1)
+def alone_listed_name_in_both_parts(r): return listed(r, "name", r.add("a.txt", msg=f"docs: {box(r)}\n\n{box(r)}"), "SUBJECT", want=1)
+def alone_listed_name_then_another(r): s = message_name(r); r.add("b.txt", msg="docs: x\n\n" + box(r)); return listed(r, "name", s, "BODY", want=1)
+def alone_listed_name_beside_a_path(r): return listed(r, "name", r.add("a.txt", msg=f"docs: x\n\n{box(r)}\nat {r.w.path}"), "BODY", want=1)
+def alone_listed_name_in_a_header(r): return listed(r, "name", tagged_merge(r, r.w.name, box(r)), "BODY", want=1)
+def alone_listed_name_in_a_bad_row(r): return listed(r, "name", message_name(r)[:12], "BODY", want=2)
+def alone_listed_path_by_a_short_id(r): return listed(r, "path", message_path(r)[:12], r.w.what, want=1)
+def alone_listed_name_on_the_second_line(r): return listed(r, "name", r.add("a.txt", msg="docs: x\n" + box(r)), "SUBJECT", want=1)
+def alone_listed_name_behind_a_carriage_return(r): return listed(r, "name", r.add("a.txt", msg=f"docs: x\r{box(r)}\n\nmore"), "SUBJECT", want=0)
+def alone_listed_name_behind_a_carriage_return_as_body(r): return listed(r, "name", r.add("a.txt", msg=f"docs: x\r{box(r)}\n\nmore"), "BODY", want=1)
+
+
+def alone_listed_path_in_a_header_behind_an_empty_line(r):
+    """A header line that holds only a NUL, or only a byte order mark, is no end of the headers."""
+    wrong = []
+    for mark in ("\0", "\ufeff"):
+        r.g("reset", "-q", "--hard", r.A); r.add("a.txt"); head, _, body = r.g("cat-file", "commit", "HEAD").partition("\n\n")
+        s = r.raw(f"{head}\n{mark}\nnote at {r.w.path}\n\n{body}"); r.g("push", "-q", "-f", "--no-verify", "origin", "HEAD:main"); r.accept("path message", s, r.w.what)
+        got = scan_alone(r, r.A + "..HEAD")[0]; wrong += [] if got == 1 else [f"exit {got}, not 1, behind {mark!r}"]
+    return Alone(wrong)
+
+
+def alone_name_in_a_message_by_its_line(r):
+    """The finding names the line of the message, whichever part it stands in."""
+    wrong = []
+    for msg, n in ((f"docs: {box(r)}", 1), (f"docs: x\n\n{box(r)}", 3)):
+        r.add("a.txt", f"for line {n}", msg); out = scan_alone(r, "HEAD~1..HEAD")[1]; wrong += [] if f"at line {n}\n" in out else [f"line {n} is not named"]
+    return Alone(wrong)
+
+
+# a row that the push itself brings, or that nobody has committed: the commit it names is not public yet, so the row accepts nothing
+def alone_listed_path_not_public(r): return listed(r, "path", message_path(r), r.w.what, want=1, public=False)
+def alone_listed_name_not_public(r): return listed(r, "name", message_name(r), "BODY", want=1, public=False)
+def message_listed_path_of_its_own_push(r): s = message_path(r); r.accept("path message", s, r.w.what); return s
+def message_listed_name_of_its_own_push(r): s = message_name(r); r.accept("name message", s, "BODY"); return s
+
+
+def message_listed_path_after_a_purge(r):
+    """Origin has taken the commit back, and this clone's copy of origin's branch still names it: the row does not bring it back."""
+    r.branch("f"); s = message_path(r); r.publish("f"); git("-C", r.O, "update-ref", "-d", "refs/heads/f"); r.accept("path message", s, r.w.what); return s, ("origin", "f:g")
+
+
+def alone_public_by_the_callers_word(r):
+    """The hook has asked origin what it has now, and says so in a file: its word stands above this clone's copy of origin's refs, in both directions."""
+    s = message_path(r); r.accept("path message", s, r.w.what); f = os.path.join(r.W, ".git", "public"); wrong = []
+    for tip, want in ((s, 0), (r.A, 1), (None, 1)):
+        if tip == r.A:
+            r.publish("HEAD:main")
+        with open(f, "w", encoding="utf-8", newline="") as fh:
+            fh.write(f"^{tip}\n" if tip else "")
+        got = scan_alone(r, r.A + "..HEAD", "--public", f)[0]; wrong += [] if got == want else [f"exit {got}, not {want}, where origin has {'the commit' if tip == s else 'its parent' if tip else 'nothing'}"]
+    return Alone(wrong + ([] if scan_alone(r, r.A + "..HEAD", "--public", f + ".gone")[0] == 2 else ["a file that is not there is not exit 2"]))
+
+
+# a list that can not be read is no empty list, and no finding
+def unread(r, which, s, *row, how):
+    r.publish("HEAD:main"); r.accept(which + " message", s, *row); f = os.path.join(r.W, "scripts", BASE[which + " message"])
+    if how == "folder":
+        os.remove(f); os.mkdir(f)
+    else:
+        with open(f, "ab") as fh:
+            fh.write(b"# \xff\n")
+    got, out = scan_alone(r, r.A + "..HEAD"); return Alone(([] if got == 2 else [f"exit {got}, not 2"]) + (["a Traceback"] if "Traceback" in out else []))
+
+
+def alone_listed_path_in_a_list_that_is_a_folder(r): return unread(r, "path", message_path(r), r.w.what, how="folder")
+def alone_listed_path_in_a_list_with_a_bad_byte(r): return unread(r, "path", message_path(r), r.w.what, how="byte")
+def alone_listed_name_in_a_list_that_is_a_folder(r): return unread(r, "name", message_name(r), "BODY", how="folder")
+def alone_listed_name_in_a_list_with_a_bad_byte(r): return unread(r, "name", message_name(r), "BODY", how="byte")
+
+
 # clean pushes: what the arm must NOT refuse
 def clean_push(r): r.add("a.txt")
 def clean_root(r): r.orphan(); r.add("ok.txt"); return None, TO_X
@@ -446,10 +635,16 @@ def clean_merge_of_two_edits_of_one_file(r):
     r.g("checkout", "-q", "f"); r.g("merge", "-q", "-m", "merge main", "main"); return None, ("origin", "f")
 
 
-def scan_alone(r, rng):
+def scan_alone(r, rng, *more):
     p = subprocess.run([sys.executable, ".githooks/gate_scan.py", "push", "--trailers-gate", "scripts/check_commit_trailers.py", "--paths-gate",
-                        "scripts/check_private_paths.py", "--infra-gate", "scripts/check_infra_names.py", rng], cwd=r.W, env=ENV, capture_output=True)
+                        "scripts/check_private_paths.py", "--infra-gate", "scripts/check_infra_names.py", *more, rng], cwd=r.W, env=ENV, capture_output=True)
     return p.returncode, (p.stdout + p.stderr).decode("utf-8", "replace")
+
+
+def alone_tree_without_a_word(r):
+    """This program, asked for another checkout and not told which: a refusal, and no traceback."""
+    p = subprocess.run([sys.executable, os.path.abspath(__file__), "--tree"], capture_output=True)
+    return Alone([] if p.returncode == 2 and b"Traceback" not in p.stderr else [f"exit {p.returncode}, not 2, or a traceback"])
 
 
 def alone_scan_of_nothing(r):
@@ -497,7 +692,7 @@ def alone_every_message_is_read(r):
 
 
 CASES = {k: v for k, v in list(globals().items())
-         if k.split("_")[0] in ("root", "removed", "tip", "message", "unprinted", "header", "accepted", "clean", "blind", "alone") and "_" in k
+         if k.split("_")[0] in ("root", "removed", "tip", "message", "unprinted", "header", "accepted", "pointer", "clean", "blind", "alone") and "_" in k
          and isinstance(v, types.FunctionType)}
 
 
@@ -541,6 +736,9 @@ def run(tree, words, name):
 
 def main(argv):
     tree = HERE
+    if argv == ["--tree"]:
+        print("push_shapes_test: --tree wants the folder of another checkout behind it", file=sys.stderr)
+        return 2
     if argv[:1] == ["--tree"]:
         tree, argv = os.path.abspath(argv[1]), argv[2:]
     unknown = [a for a in argv if a not in CASES]
@@ -552,7 +750,11 @@ def main(argv):
     except (AssertionError, AttributeError, OSError) as e:
         print(f"push_shapes_test: the fixtures could not be read out of the gates: {type(e).__name__}: {e}", file=sys.stderr)
         return 2
-    names = argv or list(CASES)
+    names = argv or [n for n in CASES if (words.pointer or "pointer" not in n) and (words.listed or "listed_name" not in n)]
+    if not words.pointer:
+        print("NOT RUN: the pointer cases (this repository's paths gate has no shape of new text)")
+    if not words.listed:
+        print("NOT RUN: the cases of a listed name (this repository's infra gate has no list of accepted messages)")
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 2)) as pool:
         results = list(pool.map(lambda n: run(tree, words, n), names))
     bad = 0
