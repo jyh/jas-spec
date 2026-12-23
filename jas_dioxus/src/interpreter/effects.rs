@@ -14,6 +14,7 @@ use super::state_store::{StateStore, StoreWrite};
 use crate::document::controller::Controller;
 use crate::document::document::ElementPath;
 use crate::document::model::{Model, NonUndoableIntent};
+use crate::document::viewport::{viewport_pref, View};
 use crate::algorithms::fit_curve::fit_curve;
 use crate::geometry::element::{
     Color, CommonProps, Element, EllipseElem, Fill, LineElem, PathCommand, PathElem,
@@ -2579,32 +2580,85 @@ fn run_doc_effect(
                 }
             }
         }
+        // The view effects (VIEWPORT-interaction-spec.md). Their arithmetic is
+        // `document/viewport.rs`. They write the model's three view numbers and
+        // never the document, so none opens a transaction. An argument an
+        // effect cannot do without that is no number leaves the view as it is.
         "doc.zoom.apply" => {
-            // excised for O96: VIEWPORT S1
+            // `zoom_in` / `zoom_out`. The anchors are optional.
+            if let Some(factor) = view_number(spec, "factor", store, ctx) {
+                model.zoom_at(
+                    view_number(spec, "anchor_x", store, ctx),
+                    view_number(spec, "anchor_y", store, ctx),
+                    factor,
+                );
+            }
         }
         "doc.zoom.set" => {
-            // excised for O96: VIEWPORT S1
+            // `zoom_to_actual_size`.
+            if let Some(level) = view_number(spec, "level", store, ctx) {
+                model.zoom_to_level(level);
+            }
         }
         "doc.zoom.set_full" => {
-            // excised for O96: VIEWPORT S2
+            // Escape in either tool: the view at the press, as it was.
+            if let [Some(zoom), Some(offset_x), Some(offset_y)] =
+                ["zoom", "offset_x", "offset_y"].map(|k| view_number(spec, k, store, ctx))
+            {
+                model.set_view(View { zoom, offset_x, offset_y });
+            }
         }
         "doc.zoom.scrubby" => {
-            // excised for O96: VIEWPORT S2
+            // Each move computes from the view AT THE PRESS and the whole
+            // horizontal travel (S2.4, B7). The arguments carry no view: the
+            // Zoom tool's handler left it in `tool.zoom.initial_*`.
+            let at_press = ["initial_zoom", "initial_offx", "initial_offy"]
+                .map(|k| store.get_tool("zoom", k).as_f64());
+            let points = ["press_x", "press_y", "cursor_x"].map(|k| view_number(spec, k, store, ctx));
+            if let ([Some(zoom), Some(offset_x), Some(offset_y)], [Some(press_x), Some(press_y), Some(cursor_x)]) =
+                (at_press, points)
+            {
+                // The direction flips when exactly one Alt is down: the
+                // move's or the press's (B6).
+                let alt_held = eval_bool(spec.get("alt_held"), store, ctx);
+                let alt_at_press = eval_bool(spec.get("alt_at_press"), store, ctx);
+                let sign = if alt_held != alt_at_press { -1.0 } else { 1.0 };
+                let gain = viewport_pref("scrubby_zoom_gain", 144.0);
+                let factor = (sign * (cursor_x - press_x) / gain).exp();
+                model.set_view(View { zoom, offset_x, offset_y }.zoomed(press_x, press_y, factor));
+            }
         }
         "doc.pan.apply" => {
-            // excised for O96: VIEWPORT S3
+            // A Hand move: the offsets at the press plus the cursor's travel.
+            let keys = ["press_x", "press_y", "cursor_x", "cursor_y", "initial_offx", "initial_offy"];
+            if let [Some(press_x), Some(press_y), Some(cursor_x), Some(cursor_y), Some(offx), Some(offy)] =
+                keys.map(|k| view_number(spec, k, store, ctx))
+            {
+                model.view_offset_x = offx + (cursor_x - press_x);
+                model.view_offset_y = offy + (cursor_y - press_y);
+            }
         }
         "doc.zoom.fit_rect" => {
-            // excised for O96: VIEWPORT S1
+            // `fit_active_artboard`. With no artboard the four fields are null
+            // and nothing changes (A6).
+            if let [Some(x), Some(y), Some(w), Some(h)] =
+                ["rect_x", "rect_y", "rect_w", "rect_h"].map(|k| view_number(spec, k, store, ctx))
+            {
+                model.fit_rect((x, y, w, h), view_padding(spec, store, ctx));
+            }
         }
         "doc.zoom.fit_marquee" => {
-            // excised for O96: VIEWPORT S2
+            if let [Some(press_x), Some(press_y), Some(cursor_x), Some(cursor_y)] =
+                ["press_x", "press_y", "cursor_x", "cursor_y"].map(|k| view_number(spec, k, store, ctx))
+            {
+                model.fit_marquee((press_x, press_y), (cursor_x, cursor_y));
+            }
         }
         "doc.zoom.fit_elements" => {
-            // excised for O96: VIEWPORT S1
+            model.fit_elements(view_padding(spec, store, ctx));
         }
         "doc.zoom.fit_all_artboards" => {
-            // excised for O96: VIEWPORT S1
+            model.fit_all_artboards(view_padding(spec, store, ctx));
         }
         "doc.magic_wand.apply" => {
             // Magic Wand selection per MAGIC_WAND_TOOL.md §Predicate.
@@ -3638,6 +3692,30 @@ fn viewport_to_doc(model: &Model, x: f64, y: f64) -> (f64, f64) {
     ((x - model.view_offset_x) / z, (y - model.view_offset_y) / z)
 }
 
+
+/// A view effect's numeric argument, `None` when it is missing or evaluates to
+/// anything but a number. [`eval_number`] reads those as 0, which for an anchor
+/// is a real coordinate (the canvas's corner), not an absent one.
+fn view_number(
+    spec: &serde_json::Value,
+    key: &str,
+    store: &StateStore,
+    ctx: &serde_json::Value,
+) -> Option<f64> {
+    match spec.get(key)? {
+        serde_json::Value::Number(n) => n.as_f64(),
+        serde_json::Value::String(s) => match eval_expr(s, store, ctx) {
+            Value::Number(n) => Some(n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A fit effect's `padding`, or the preference it stands for when not passed.
+fn view_padding(spec: &serde_json::Value, store: &StateStore, ctx: &serde_json::Value) -> f64 {
+    view_number(spec, "padding", store, ctx).unwrap_or_else(|| viewport_pref("fit_padding_px", 20.0))
+}
 
 fn eval_number(
     arg: Option<&serde_json::Value>,
@@ -9962,65 +10040,26 @@ mod tests {
         assert_eq!(child1.fill().map(|f| f.color), Some(Color::rgb(1.0, 0.0, 0.0)));
     }
 
+    // The view effects' tests are in `document/viewport_test.rs` (the actions)
+    // and `tools/viewport_tools_test.rs` (the Zoom and Hand tools).
     #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_set_anchors_at_viewport_center() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_set_clamps_to_min_max() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_set_full() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_apply_anchors_at_cursor() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_apply_default_anchor_is_viewport_center() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_apply_clamps_at_max() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_pan_apply_translates_by_drag_delta() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_fit_rect_centers_and_scales() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_fit_rect_clamps_to_max_zoom() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_fit_elements_empty_document_is_100_percent_centred() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_fit_elements_non_empty_document_fits_the_bounds() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_fit_elements_zero_width_shape_is_treated_as_empty_banked() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_fit_rect_skips_when_viewport_unset() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_fit_marquee_below_threshold_is_noop() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_zoom_fit_all_artboards_unions_rectangles() {}
+    fn a_view_effect_without_the_numbers_it_needs_changes_nothing() {
+        let mut model = Model::default();
+        (model.zoom_level, model.view_offset_x, model.view_offset_y) = (2.0, 30.0, 40.0);
+        let effects = [
+            serde_json::json!({"doc.zoom.apply": {"factor": "no.such.path"}}),
+            serde_json::json!({"doc.zoom.set": {}}),
+            serde_json::json!({"doc.zoom.set_full": {"zoom": 1, "offset_x": 5}}),
+            serde_json::json!({"doc.zoom.scrubby": {"press_x": 0, "press_y": 0, "cursor_x": 100}}),
+            serde_json::json!({"doc.pan.apply": {"press_x": 0, "press_y": 0, "cursor_x": 9, "cursor_y": 9}}),
+            serde_json::json!({"doc.zoom.fit_rect": {"rect_w": 10, "rect_h": 10, "padding": 0}}),
+            serde_json::json!({"doc.zoom.fit_marquee": {"press_x": 0, "press_y": 0}}),
+        ];
+        let report = run_effects(&effects, &serde_json::json!({}), &mut StateStore::new(),
+            Some(&mut model), None, None, None);
+        assert!(report.all_handled(), "{report:?}");
+        assert_eq!((model.zoom_level, model.view_offset_x, model.view_offset_y), (2.0, 30.0, 40.0));
+    }
 
     #[test]
     fn test_doc_artboard_create_commit_basic() {
@@ -11033,10 +11072,6 @@ mod tests {
         assert_eq!(nw, 1.0);
         assert_eq!(nh, 1.0);
     }
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn test_doc_pan_apply_is_idempotent() {}
 
     // -----------------------------------------------------------------
     // OP_LOG.md §9 (Increment 3b-B) — production op-capture

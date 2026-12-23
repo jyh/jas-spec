@@ -471,8 +471,31 @@ impl Model {
         }
     }
 
-    // excised for O96: VIEWPORT S1
-    pub fn center_view_on_current_artboard(&mut self, _artboards_panel_selection: &[String]) {}
+    /// The view a document opens with (VIEWPORT-interaction-spec.md S1.4):
+    /// 100% with the current artboard centred when it fits the canvas (no
+    /// margin, DECISION B12), else `fit_active_artboard`. The current artboard
+    /// is the topmost one in `artboards_panel_selection`, else the first.
+    ///
+    /// Nothing changes until the viewport is measured; the caller runs it then.
+    /// A document with no artboard opens at 100% with its offsets untouched.
+    pub fn center_view_on_current_artboard(&mut self, artboards_panel_selection: &[String]) {
+        if !self.viewport_measured() {
+            return;
+        }
+        self.zoom_level = 1.0;
+        let current = crate::document::artboard::current_artboard(
+            &self.document.artboards, artboards_panel_selection);
+        let Some((x, y, w, h)) = current.map(|a| (a.x, a.y, a.width, a.height)) else {
+            return;
+        };
+        if w <= self.viewport_w && h <= self.viewport_h {
+            self.view_offset_x = (self.viewport_w - w) / 2.0 - x;
+            self.view_offset_y = (self.viewport_h - h) / 2.0 - y;
+        } else {
+            let margin = crate::document::viewport::viewport_pref("fit_padding_px", 20.0);
+            self.fit_rect((x, y, w, h), margin);
+        }
+    }
 
     /// Borrow the current document. The returned reference is invalidated
     /// by any subsequent mutating call on this model.
@@ -1708,33 +1731,7 @@ mod tests {
         assert!(model.is_modified(), "redo past the saved point is modified again");
     }
 
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn center_view_on_artboard_centers_letter_in_default_viewport() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn center_view_on_artboard_fits_when_too_large() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn center_view_fit_branch_follows_the_fit_padding_px_preference() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn center_view_fit_branch_follows_the_min_zoom_preference() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn center_view_fit_branch_follows_the_max_zoom_preference() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn center_view_honours_the_panel_selected_current_artboard() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn center_view_on_artboard_skips_with_zero_viewport() {}
+    // The opening view's tests are in `document/viewport_test.rs`.
 
     // ── Phase 4b: id->element index companion ───────────────────────────
 

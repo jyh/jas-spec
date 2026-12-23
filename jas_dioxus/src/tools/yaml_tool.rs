@@ -477,7 +477,27 @@ impl CanvasTool for YamlTool {
     fn cursor_css_override(&self) -> Option<String> {
         // Tool-specific dynamic cursor handling.
         match self.spec.id.as_str() {
-            // excised for O96: VIEWPORT S4: the cursors of two tools
+            // VIEWPORT-interaction-spec.md S4.4. The greyed magnifier at a zoom
+            // limit is not here: it needs the live zoom level, and this
+            // function is given the tool's state and no model.
+            "zoom" => {
+                let on = |k: &str| self.tool_state(k).as_bool().unwrap_or(false);
+                let dragging = self.tool_state("mode").as_str() == Some("dragging");
+                let marquee = dragging && on("moved")
+                    && crate::interpreter::preferences::current()["viewport"]["scrubby_zoom"]
+                        .as_bool() == Some(false);
+                Some(if marquee {
+                    "crosshair"
+                } else if on("alt_held") {
+                    "zoom-out"
+                } else {
+                    "zoom-in"
+                }.into())
+            }
+            "hand" => {
+                let panning = self.tool_state("mode").as_str() == Some("panning");
+                Some(if panning { "grabbing" } else { "grab" }.into())
+            }
             "artboard" => {
                 // Per ARTBOARD_TOOL.md §Cursor states. During a drag
                 // the cursor reflects the gesture in flight (move /
@@ -2405,17 +2425,7 @@ mod tests {
         assert_eq!(tool.cursor_css_override(), Some("crosshair".to_string()));
     }
 
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn zoom_tool_scrubby_drag_uses_initial_view_state_from_tool_store() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn zoom_tool_click_dispatches_zoom_in_action() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn hand_pan_uses_initial_view_offset_from_active_document() {}
+    // The Zoom and Hand tools' tests are in `tools/viewport_tools_test.rs`.
 
     #[test]
     fn on_press_dispatches_doc_effects_against_real_model() {
@@ -5903,38 +5913,6 @@ mod tests {
             "bbox must stay 100x40 after an escaped shear, got {w}x{h}",
         );
     }
-
-    // ── Hand ───────────────────────────────────────────────────────
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn hand_parity_drag_pans_view_offset_by_screen_delta() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn hand_parity_escape_mid_pan_restores_initial_offset() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn hand_parity_mode_idle_panning_idle_lifecycle() {}
-
-    // ── Zoom ───────────────────────────────────────────────────────
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn zoom_parity_plain_click_zooms_in_by_zoom_step() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn zoom_parity_alt_click_zooms_out() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn zoom_parity_escape_mid_scrubby_drag_restores_initial_view() {}
-
-    #[test]
-    #[ignore = "excised for O96 VIEWPORT"]
-    fn zoom_parity_subthreshold_drag_is_a_click() {}
 
     // ── Magic Wand gesture seam ─────────────────────────────────────
     //

@@ -16,6 +16,10 @@ pub mod op_apply;
 pub mod paint;
 pub mod op_log;
 pub mod print_preferences;
+// The view of the canvas: ZOOM-APPLY, FIT-RECT and what the view effects do.
+pub mod viewport;
+#[cfg(test)]
+pub(crate) mod viewport_test;
 
 // Container-seeded equivalence for the panel-ctx layer. See the module
 // header: this is the layer panel_bind_values structurally cannot reach.

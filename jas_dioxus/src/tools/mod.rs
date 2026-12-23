@@ -1,5 +1,7 @@
 #[cfg(test)]
 mod overlay_seam_test;
+#[cfg(test)]
+mod viewport_tools_test;
 
 pub mod tool;
 pub mod text_edit;
