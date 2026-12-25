@@ -140,6 +140,8 @@ jobs:
       # The infrastructure-name gate (council 2026-10-07 ruling 3, "ratchet only") rides this
       # required job too, and proves it can fail before it is allowed to pass.
       - run: python scripts/check_infra_names.py --self-test
+      - name: prove what a pushed commit can carry past the hook (scripts/push_shapes_test.py, real pushes to scratch remotes)
+        run: python scripts/push_shapes_test.py
       - name: scan the pushed delta
         env:
           BEFORE: ${{ github.event.before }}
@@ -187,7 +189,8 @@ jobs:
           # The picker's tip-only fallback can name an OLD commit (a branch or
           # tag created at an existing sha); there the baseline excuses the
           # subject and never the body -- a stated limit, not a surprise.
-          python scripts/check_pr_descriptions.py --range "$RANGE"
+          # A row of the list accepts a subject in a commit that the default branch has, never in one that this push brings.
+          python scripts/check_pr_descriptions.py --range "$RANGE" --default "${{ github.event.repository.default_branch }}"
           # The branch name: a merge subject will quote it, and the forge
           # writes that subject where no hook runs.
           python scripts/check_pr_descriptions.py --ref "${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
@@ -195,6 +198,10 @@ jobs:
           # to a baselined line of the same file is a verbatim move and passes; an edited line that
           # keeps a name is new). The same arm as the pre-push hook's ARM 4. Council 2026-10-07 ruling 3.
           python scripts/check_infra_names.py --range "$RANGE"
+          # The same commits one at a time, read from git's objects: the scans above read one net diff, and a clone without
+          # the hook, or a push with --no-verify, brings here what a diff does not show.
+          python .githooks/gate_scan.py push --trailers-gate scripts/check_commit_trailers.py \
+            --paths-gate scripts/check_private_paths.py --infra-gate scripts/check_infra_names.py --default "${{ github.event.repository.default_branch }}" "$RANGE"
       - name: tree ratchet -- residue the delta gate already fired on must not survive the next green
         run: |
           # A delta gate charges the commit that ADDS a private path; it cannot charge the tree
@@ -438,9 +445,15 @@ jobs:
           fetch-depth: 0
       - name: the checker can still go red (self-test)
         run: python3 scripts/check_prose_lean.py --self-test
+      # row 297 (saltbench #534, kent's F4 on saltbench #533): the step below passes --base; this drives its spelling with decoys.
+      - name: the prose-lean --base names the remote-tracking ref (scripts/prose_base_test.py)
+        if: success() || failure()
+        run: python3 scripts/prose_base_test.py
       - name: every prose claim about a machine-checked result is read against its Lean statement
         if: success() || failure()
         run: |
           BASE=""
-          if [ "${{ github.event_name }}" = "pull_request" ]; then BASE="--base origin/${{ github.base_ref }}"; fi
+          # row 297 (saltbench #534, kent's F4 on saltbench #533): the REMOTE-TRACKING ref in full. "origin/<base>" was outranked by a tag
+          #   or local head of that name, which then chose the commit the baseline and ledgers may only shrink against.
+          if [ "${{ github.event_name }}" = "pull_request" ]; then BASE="--base refs/remotes/origin/${{ github.base_ref }}"; fi
           python3 scripts/check_prose_lean.py --verbose $BASE
