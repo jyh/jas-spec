@@ -491,8 +491,8 @@ FORBIDDEN = [
 # So this list is not part of FORBIDDEN: the tree, message and history arms would refuse the old lines, which the rule keeps.
 # `--range` and .githooks/gate_scan.py (one commit at a time) ask it, each through `only_new`; so does a new tag's message.
 # NOT SEEN: the name without a number, which is a bare filename; the name at the end of one line and the row on the next, in
-# a file; the row before the name (`row 9 of <list>`); other private files; the title and body of a pull request
-# (check_pr_descriptions.py of this copy does not ask this list yet); comments and issues.
+# a file; the row before the name (`row 9 of <list>`); other private files. The title and body of an OPEN pull request are asked by
+# check_pr_descriptions.py, which imports this list; comments and issues are asked by nothing.
 # REFUSED ALTHOUGH IT IS OLD OR HARMLESS, and cured by one word: a line that only a branch's own old tip held, when that branch is
 # rebased, or that the default branch got and dropped after the fork; a `git revert` that quotes an old subject; a bare filename with a
 # date or a count behind it.
