@@ -7,13 +7,10 @@ import Foundation
 // an operand tree). Future Live Effects (drop shadow, blend, ...) add
 // a case to `LiveVariant`; the top-level `Element` enum only ever
 // grows one `.live(LiveVariant)` case.
-//
-// See `transcripts/BOOLEAN.md` § Live element framework.
 
 // MARK: - Precision constant
 
-/// Default geometric tolerance in points. Matches the `Precision`
-/// default in the Boolean Options dialog (BOOLEAN.md). Equals 0.01 mm.
+/// Default geometric tolerance in points. Equals 0.01 mm.
 public let DEFAULT_PRECISION: Double = 0.0283
 
 // MARK: - Reference resolution seam (REFERENCE_GRAPH.md §2.1)
@@ -137,67 +134,241 @@ public typealias VisitSet = Set<ElementRef>
 
 // MARK: - BooleanOptions
 
-/// Document-scoped boolean op settings. Mirrors Rust BooleanOptions
-/// per BOOLEAN.md §Boolean Options dialog.
+/// The five Boolean Options values (BOOLEAN S2 §1, §5), as the nine
+/// operations read them. Defaults are `state.yaml`'s.
 public struct BooleanOptions: Equatable {
-    /// Geometric tolerance (points) used for curve flattening and
-    /// collinear-point collapse.
-    public let precision: Double
-    /// If true, collapse collinear / near-duplicate points in output
-    /// rings within [precision] of the line through their neighbors.
-    public let removeRedundantPoints: Bool
-    /// If true, DIVIDE drops fragments with no fill and no stroke.
-    public let divideRemoveUnpainted: Bool
+    /// Flattening tolerance in pt (S2 §6). Range 0.001–100.
+    public var precision: Double
+    /// When on, no product vertex lies within `precision` of the segment
+    /// joining its two neighbours (S2 §6).
+    public var removeRedundantPoints: Bool
+    /// When on, DIVIDE drops every fragment whose designated operand has no
+    /// fill and no stroke (S2 §6).
+    public var divideRemoveUnpainted: Bool
+    /// Stored only: its effect is the Simplify feature's (S2 §6).
+    public var applySimplifyAfterOp: Bool
+    /// Stored only (S2 §6). Range 0.01–10.
+    public var simplifyPrecision: Double
 
-    /// Defaults are the ones `workspace/state.yaml` declares for the
-    /// backing `state.boolean_*` fields, so an options-free call and a
-    /// call driven by an untouched store agree. `removeRedundantPoints`
-    /// defaulted to `true` here while `state.yaml` and Rust's
-    /// `BooleanOptions::default()` said `false` — so the collapse pass
-    /// ran in exactly one port.
+    public static let precisionRange: ClosedRange<Double> = 0.001...100
+    public static let simplifyPrecisionRange: ClosedRange<Double> = 0.01...10
+
     public init(precision: Double = DEFAULT_PRECISION,
                 removeRedundantPoints: Bool = false,
-                divideRemoveUnpainted: Bool = false) {
+                divideRemoveUnpainted: Bool = false,
+                applySimplifyAfterOp: Bool = false,
+                simplifyPrecision: Double = 0.5) {
         self.precision = precision
         self.removeRedundantPoints = removeRedundantPoints
         self.divideRemoveUnpainted = divideRemoveUnpainted
+        self.applySimplifyAfterOp = applySimplifyAfterOp
+        self.simplifyPrecision = simplifyPrecision
+    }
+
+    /// The precision an operation uses: a stored value outside 0.001–100
+    /// takes the nearest bound (S2 §6, DECISION B20); a non-finite one the
+    /// default.
+    public var effectivePrecision: Double {
+        guard precision.isFinite else { return DEFAULT_PRECISION }
+        return min(max(precision, BooleanOptions.precisionRange.lowerBound),
+                   BooleanOptions.precisionRange.upperBound)
     }
 }
 
-/// Single-pass removal of points whose perpendicular distance to the
-/// line between their two neighbors is below [tolerance]. Returns the
-/// original ring when collapse would leave fewer than 3 points.
-/// Matches the Rust collapse_collinear_points reference.
+/// Remove Redundant Points (S2 §6): drop every vertex that lies within
+/// `tolerance` of the straight segment joining its two neighbours, repeating
+/// until no such vertex is left. A ring never drops below three vertices.
+/// The first vertex that survives keeps its place, so the ring's start point
+/// moves only when its own first vertex is redundant.
 public func collapseCollinearPoints(
     _ ring: [(Double, Double)], tolerance: Double
 ) -> [(Double, Double)] {
-    let n = ring.count
-    guard n >= 3 else { return ring }
-    var keep = [Bool](repeating: true, count: n)
-    for i in 0..<n {
-        let prev = ring[(i - 1 + n) % n]
-        let cur = ring[i]
-        let nxt = ring[(i + 1) % n]
-        let dx = nxt.0 - prev.0
-        let dy = nxt.1 - prev.1
-        let segLen = (dx * dx + dy * dy).squareRoot()
-        if segLen == 0.0 {
-            keep[i] = false
-            continue
-        }
-        let num = abs(dy * cur.0 - dx * cur.1 + nxt.0 * prev.1 - nxt.1 * prev.0)
-        if num / segLen < tolerance {
-            keep[i] = false
+    var pts = ring
+    // Consecutive duplicates are redundant whatever the tolerance.
+    var dedup: [(Double, Double)] = []
+    for p in pts where dedup.last.map({ $0 != p }) ?? true { dedup.append(p) }
+    while dedup.count > 1, let f = dedup.first, let l = dedup.last, f == l { dedup.removeLast() }
+    pts = dedup
+    let tol = max(tolerance, 0)
+    var changed = true
+    while changed && pts.count > 3 {
+        changed = false
+        var i = 0
+        while i < pts.count && pts.count > 3 {
+            let n = pts.count
+            let prev = pts[(i + n - 1) % n]
+            let next = pts[(i + 1) % n]
+            if pointSegmentDistance(pts[i], prev, next) <= tol {
+                pts.remove(at: i)
+                changed = true
+            } else {
+                i += 1
+            }
         }
     }
-    let result = zip(ring, keep).compactMap { $1 ? $0 : nil }
-    return result.count < 3 ? ring : result
+    return pts
+}
+
+// MARK: - Boolean operand regions (BOOLEAN S1 §1, S4 §1, S5 §1)
+
+/// The region R(e) of a boolean operand, in its PARENT's coordinates: the
+/// element's own region read under its own fill rule, mapped through its
+/// own transform (S5 §1). A group's region is the union of its members'
+/// regions at every depth (S4 §1); a compound shape's is R(c) (S3 §1). The
+/// returned rings are canonical (read even-odd).
+public func booleanOperandRegion(_ elem: Element, precision: Double) -> BoolPolygonSet {
+    var visiting = VisitSet()
+    return booleanOperandRegionWith(elem, precision: precision, resolver: NullResolver(),
+                                    visiting: &visiting)
+}
+
+/// ``booleanOperandRegion(_:precision:)``, resolving live references.
+public func booleanOperandRegionWith(
+    _ elem: Element, precision: Double, resolver: ElementResolver, visiting: inout VisitSet
+) -> BoolPolygonSet {
+    let local: BoolPolygonSet
+    switch elem {
+    case .group(let g):
+        local = booleanUnionAll(g.children.map {
+            booleanOperandRegionWith($0, precision: precision, resolver: resolver, visiting: &visiting)
+        })
+    case .layer(let l):
+        local = booleanUnionAll(l.children.map {
+            booleanOperandRegionWith($0, precision: precision, resolver: resolver, visiting: &visiting)
+        })
+    default:
+        local = elementToPolygonSetWith(elem, precision: precision, resolver: resolver,
+                                        visiting: &visiting)
+    }
+    guard let t = elem.transform else { return local }
+    return transformPolygonSet(local, t)
+}
+
+/// One closed subpath per ring: M, L…, Z (S1 §3 item 3).
+public func booleanRingsToPathCommands(_ rings: BoolPolygonSet) -> [PathCommand] {
+    var d: [PathCommand] = []
+    for ring in rings where !ring.isEmpty {
+        d.append(.moveTo(ring[0].0, ring[0].1))
+        for p in ring.dropFirst() { d.append(.lineTo(p.0, p.1)) }
+        d.append(.closePath)
+    }
+    return d
+}
+
+/// Even-odd crossing test of one point against one ring.
+func booleanPointInRing(_ p: (Double, Double), _ ring: BoolRing) -> Bool {
+    let n = ring.count
+    guard n >= 3 else { return false }
+    var inside = false
+    var j = n - 1
+    for i in 0..<n {
+        let (xi, yi) = ring[i], (xj, yj) = ring[j]
+        if (yi > p.1) != (yj > p.1) && p.0 < (xj - xi) * (p.1 - yi) / (yj - yi) + xi {
+            inside.toggle()
+        }
+        j = i
+    }
+    return inside
+}
+
+/// Distance from a point to a ring's boundary.
+func booleanDistanceToRing(_ p: (Double, Double), _ ring: BoolRing) -> Double {
+    var best = Double.infinity
+    for i in 0..<ring.count {
+        best = min(best, pointSegmentDistance(p, ring[i], ring[(i + 1) % ring.count]))
+    }
+    return best
+}
+
+/// Whether ring `inner` lies inside ring `outer`. The rings of a boolean
+/// result never cross, so any point of `inner` that is not on `outer`'s
+/// boundary decides it.
+func booleanRingInside(_ inner: BoolRing, _ outer: BoolRing) -> Bool {
+    var candidates: [(Double, Double)] = []
+    for i in 0..<inner.count {
+        let a = inner[i], b = inner[(i + 1) % inner.count]
+        candidates.append(((a.0 + b.0) / 2, (a.1 + b.1) / 2))
+        candidates.append(a)
+    }
+    for c in candidates where booleanDistanceToRing(c, outer) > 1e-9 {
+        return booleanPointInRing(c, outer)
+    }
+    return false
+}
+
+/// The connected pieces of a canonical region (S3 §3): each outer ring with
+/// the holes directly inside it. A ring nested inside an odd number of others
+/// is a hole; inside an even number, an outer ring (an island in a hole is
+/// its own piece). Two parts that touch at a single point are two pieces —
+/// the sweep has already split such a ring at the pinch (S1 §3 item 2).
+/// Pieces are ordered by their outer ring's place in `rings`, and each
+/// piece's holes follow in the same order.
+public func booleanConnectedPieces(_ rings: BoolPolygonSet) -> [BoolPolygonSet] {
+    let n = rings.count
+    guard n > 0 else { return [] }
+    if n == 1 { return [rings] }
+    var containers: [[Int]] = Array(repeating: [], count: n)
+    for i in 0..<n {
+        for j in 0..<n where i != j && booleanRingInside(rings[i], rings[j]) {
+            containers[i].append(j)
+        }
+    }
+    let depth = containers.map(\.count)
+    var holesOf: [Int: [Int]] = [:]
+    for i in 0..<n where depth[i] % 2 == 1 {
+        // The immediate parent is the container nested deepest.
+        if let parent = containers[i].max(by: { depth[$0] < depth[$1] }) {
+            holesOf[parent, default: []].append(i)
+        }
+    }
+    var pieces: [BoolPolygonSet] = []
+    for i in 0..<n where depth[i] % 2 == 0 {
+        pieces.append([rings[i]] + (holesOf[i] ?? []).map { rings[$0] })
+    }
+    return pieces
+}
+
+/// The union of a list of regions, folded back to front. Empty for none.
+func booleanUnionAll(_ sets: [BoolPolygonSet]) -> BoolPolygonSet {
+    guard var acc = sets.first else { return [] }
+    for s in sets.dropFirst() { acc = booleanUnion(acc, s) }
+    return acc
+}
+
+/// Absolute shoelace area of one ring.
+func booleanRingArea(_ ring: BoolRing) -> Double {
+    let n = ring.count
+    guard n >= 3 else { return 0 }
+    var sum = 0.0
+    for i in 0..<n {
+        let (x1, y1) = ring[i]
+        let (x2, y2) = ring[(i + 1) % n]
+        sum += x1 * y2 - x2 * y1
+    }
+    return abs(sum) / 2.0
+}
+
+/// The empty-region test of S1 §T TR5, per ring: a ring is EMPTY when every
+/// point of it lies within `epsilon` of its boundary, which for a simple ring
+/// is bounded by twice its area over its perimeter (its widest inscribed
+/// strip). Such rings are dropped; a set left with none is empty, and no
+/// product is ever made from it (S1 §1, zero area).
+public func booleanDropEmptyRings(_ ps: BoolPolygonSet, epsilon: Double = 1e-6) -> BoolPolygonSet {
+    ps.filter { ring in
+        guard ring.count >= 3 else { return false }
+        var perim = 0.0
+        for i in 0..<ring.count {
+            let a = ring[i], b = ring[(i + 1) % ring.count]
+            perim += ((b.0 - a.0) * (b.0 - a.0) + (b.1 - a.1) * (b.1 - a.1)).squareRoot()
+        }
+        guard perim > 0 else { return false }
+        return 2.0 * booleanRingArea(ring) / perim > epsilon
+    }
 }
 
 // MARK: - CompoundShape
 
-/// Which boolean operation a compound shape evaluates to. Only the
-/// four Shape Mode operations can be compound.
+/// Which boolean operation a compound shape evaluates to.
 public enum CompoundOperation: String, Equatable {
     case union
     case subtractFront = "subtract_front"
@@ -207,7 +378,6 @@ public enum CompoundOperation: String, Equatable {
 
 /// A live, non-destructive boolean element: stores the operation and
 /// its operand tree; evaluates to a polygon set on demand.
-/// See `transcripts/BOOLEAN.md` § Compound shape data model.
 public struct CompoundShape: Equatable {
     public var operation: CompoundOperation
     public var operands: [Element]
@@ -272,29 +442,25 @@ public struct CompoundShape: Equatable {
         self.mask = mask
     }
 
-    /// Evaluate the compound shape: flatten operands to polygon sets,
-    /// apply the boolean operation, return the result.
-    ///
-    /// Convenience wrapper that resolves no references (a compound's
-    /// operands are owned, not referenced); see ``evaluateWith`` for the
-    /// resolver-aware form used when an operand subtree may contain by-id
-    /// references.
+    /// R(c), in the compound's OWN coordinates (its own `transform`, if any,
+    /// is applied by whoever places it): the operation over the operands'
+    /// regions, each operand's region mapped through that operand's own
+    /// transform (S5 §1; S3 §1). Derived, never stored.
     public func evaluate(precision: Double) -> BoolPolygonSet {
         var visiting = VisitSet()
         return evaluateWith(precision: precision, resolver: NullResolver(), visiting: &visiting)
     }
 
-    /// Resolver-aware evaluation: flattens each operand (threading the
-    /// resolver + cycle-guard set so a referenced operand resolves through
-    /// `resolver`), then applies the boolean operation. Mirrors Rust
-    /// `CompoundShape::evaluate_with`.
+    /// ``evaluate(precision:)``, resolving live references through `resolver`.
     public func evaluateWith(
         precision: Double, resolver: ElementResolver, visiting: inout VisitSet
     ) -> BoolPolygonSet {
-        let operandSets = operands.map {
-            elementToPolygonSetWith($0, precision: precision, resolver: resolver, visiting: &visiting)
+        var sets: [BoolPolygonSet] = []
+        for operand in operands {
+            sets.append(booleanOperandRegionWith(operand, precision: precision,
+                                                 resolver: resolver, visiting: &visiting))
         }
-        return applyOperation(operation, operandSets)
+        return applyOperation(operation, sets)
     }
 
     /// Bounding box of the evaluated geometry.
@@ -302,65 +468,41 @@ public struct CompoundShape: Equatable {
         boundsOfPolygonSet(evaluate(precision: DEFAULT_PRECISION))
     }
 
-    /// Replace the compound shape with Polygon elements derived from its
-    /// evaluated geometry. Each polygon carries every field the compound
-    /// shape itself carries — fill, stroke, `opacity`, `transform`, `locked`,
-    /// `visibility`, `blendMode` AND `mask` (it used to hand-forward six of
-    /// those and silently drop `blendMode` and `mask`, so a masked, multiplied
-    /// compound expanded to rings that were neither). Rings with fewer than 3
-    /// points are dropped. See BOOLEAN.md § Expand and Release semantics.
-    ///
-    /// IDENTITY is the exception, and the arrow is counted off the ring count
-    /// (T5, transcripts/EDIT_SEMANTICS_FREEZE.md §3.6's "Compound Shape
-    /// EXPAND" row) — matching Rust `CompoundShape::expand` branch for branch:
-    ///
-    ///   one ring    -> 1 -> 1. The identity is PRESERVABLE, so it is
-    ///                  preserved. Killing it would be as much a guess as
-    ///                  carrying one that is not — the branch `pathEraseAtRect`
-    ///                  and the DIVIDE arm already take. A NAMED DELTA from
-    ///                  §3.6, whose EXPAND row writes "fresh mint" flat: the
-    ///                  row describes its 1 -> N heading, and the degenerate
-    ///                  1 -> 1 falls to §3.1.
-    ///   two or more -> 1 -> N. The identity DIES (the cardinality law), so no
-    ///                  ring may wear it; a ring that did would put two live
-    ///                  elements under one id into the caller's hands, and a
-    ///                  reference to that id silently REBINDS to whichever the
-    ///                  index walk reaches first (§3.7).
-    ///
-    /// KNOWN PORT DELTA, stated rather than papered over: on the split arm
-    /// Rust's effect layer (`Controller::expand_compound_shape_minting`) mints
-    /// one FRESH id per fragment against an avoid-set, because a pure function
-    /// has no document and cannot mint. JasSwift's `Controller.expandCompoundShape`
-    /// does not mint, so its fragments are born id-LESS. That is the T3
-    /// documented default rather than a guess, and it is the pre-existing
-    /// Swift behaviour on every arm; closing the delta needs a mint loop in
-    /// the effect layer and is not this function's to make.
-    ///
-    /// `fillGradient` / `strokeGradient` go to nil in both ports: a
-    /// `CompoundShape` has no gradient slot to forward from (a target-only
-    /// field with no counterpart source, per T1's representation term).
+    /// EXPAND (S3 §3): one static product per CONNECTED PIECE of R(c), in the
+    /// order the pieces' outer rings come out of the evaluation (O-3, chosen:
+    /// see SYNTH-NOTES.md). A piece with one ring is a Polygon; a piece with a
+    /// hole is one even-odd Path (S1 §3). No refit. Every piece wears the
+    /// compound's own paint and copies its other fields (name, lock,
+    /// visibility, transform, mask). Identity: with ONE piece the product
+    /// keeps the compound's id; with two or more each piece is returned
+    /// id-less, and the caller (``Controller/expandCompoundShape()``) mints
+    /// one for each, since a controller-free value cannot mint. An empty R(c)
+    /// gives no product.
     public func expand(precision: Double) -> [Element] {
-        let rings = evaluate(precision: precision).filter { $0.count >= 3 }
-        let identityDies = rings.count > 1
-        return rings.map { ring in
-            .polygon(Polygon(
-                points: ring,
-                fill: fill,
-                stroke: stroke,
-                opacity: opacity,
-                transform: transform,
-                locked: locked,
-                visibility: visibility,
-                blendMode: blendMode,
-                mask: mask,
-                id: identityDies ? nil : id
-            ))
+        let region = booleanDropEmptyRings(evaluate(precision: precision))
+        let pieces = booleanConnectedPieces(region)
+        let keepId = pieces.count == 1 ? id : nil
+        return pieces.map { rings in
+            if rings.count == 1 {
+                return .polygon(Polygon(
+                    points: rings[0], fill: fill, stroke: stroke, opacity: opacity,
+                    transform: transform, locked: locked, visibility: visibility,
+                    blendMode: blendMode, mask: mask, name: name, id: keepId))
+            }
+            return .path(Path(
+                d: booleanRingsToPathCommands(rings), fill: fill, stroke: stroke,
+                opacity: opacity, transform: transform, locked: locked,
+                visibility: visibility, blendMode: blendMode, mask: mask,
+                name: name, id: keepId, fillRule: FillRule(boolResultFillRule)))
         }
     }
 
-    /// Inverse of Make. Returns the operand list verbatim; each
-    /// keeps its own paint, compound-shape paint is discarded.
-    public func release() -> [Element] { operands }
+    /// RELEASE (S3 §4): the operands, in operand-list order, each with its own
+    /// id and every field of its own. The compound's id and its paint (fill,
+    /// stroke, opacity: S3 §7 A23) end with it.
+    public func release() -> [Element] {
+        operands
+    }
 }
 
 // MARK: - ReferenceElem — by-id reference (REFERENCE_GRAPH.md §1.1)
@@ -1189,7 +1331,7 @@ func clearRecomputeCacheForTest() {
 // MARK: - Geometry helpers
 
 /// Flatten a document element into a polygon set suitable for the
-/// boolean algorithm. See BOOLEAN.md § Geometry and precision.
+/// boolean algorithm.
 ///
 /// Convenience wrapper that resolves no references; see
 /// ``elementToPolygonSetWith`` for the resolver-aware form. Existing call
@@ -1241,8 +1383,7 @@ public func elementToPolygonSetWith(
         case .transformed(let t):
             return t.evaluateWith(precision: precision, resolver: resolver, visiting: &visiting)
         }
-    // THE CARRIED RULE CROSSES HERE (transcripts/BOOLEAN.md, "Fill
-    // rule: the polygon set carries it"). A path's subpaths are only a
+    // THE CARRIED RULE CROSSES HERE. A path's subpaths are only a
     // region once a fill rule reads them, and the element says which —
     // so hand the declared rule to the algorithm layer and let
     // boolCanonicalize spend it. Dropping it and letting the sweep's
@@ -1267,31 +1408,34 @@ public func elementToPolygonSetWith(
     }
 }
 
-/// Dispatch a boolean operation across an arbitrary number of operands.
+/// One region from an operation over operand regions, back to front
+/// (BOOLEAN S1 §2 for the three N→1 operations; S3 §1 for the compound's
+/// subtract):
+/// - union: ∪ R(ei), folded back to front;
+/// - intersection: ∩ R(ei);
+/// - exclude: the points covered by an ODD number of operands (S1 §7 A3),
+///   which is the exclusive-or folded back to front;
+/// - subtractFront: (∪ over i < n of R(ei)) \ R(en) (S3 §7 A24).
+/// An empty operand list is an empty region.
 public func applyOperation(
     _ op: CompoundOperation, _ operandSets: [BoolPolygonSet]
 ) -> BoolPolygonSet {
-    guard !operandSets.isEmpty else { return [] }
+    guard let first = operandSets.first else { return [] }
     switch op {
     case .union:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanUnion(acc, b)
-        }
+        return booleanUnionAll(operandSets)
     case .intersection:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanIntersect(acc, b)
-        }
-    case .subtractFront:
-        if operandSets.count < 2 { return operandSets[0] }
-        let cutter = operandSets.last!
-        let survivors = operandSets.dropLast()
-        return survivors.reduce([]) { acc, s in
-            booleanUnion(acc, booleanSubtract(s, cutter))
-        }
+        var acc = first
+        for s in operandSets.dropFirst() { acc = booleanIntersect(acc, s) }
+        return acc
     case .exclude:
-        return operandSets.dropFirst().reduce(operandSets[0]) { acc, b in
-            booleanExclude(acc, b)
-        }
+        var acc = first
+        for s in operandSets.dropFirst() { acc = booleanExclude(acc, s) }
+        return acc
+    case .subtractFront:
+        guard operandSets.count >= 2 else { return [] }
+        let behind = booleanUnionAll(Array(operandSets.dropLast()))
+        return booleanSubtract(behind, operandSets[operandSets.count - 1])
     }
 }
 
