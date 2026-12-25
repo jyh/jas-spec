@@ -793,7 +793,9 @@ def mainline(rev_range: str, name=None) -> tuple:
 
 
 def only_new(hits: list, trees: list) -> list:
-    """The hits whose line stands in no tracked file of these commits. A line that is moved, or indented anew, was public before."""
+    """The hits whose line stands in no tracked file of these commits. A line that is moved, or indented anew, was public before.
+    LIMIT: the readers of a push take the NULs out of a new line before they ask here, so a copy of an old line that holds one is
+    not found again and is charged as new: that refuses too much, never too little."""
     want = sorted({line for _, _, line in hits})
     if not want or not trees:
         return hits
@@ -2174,9 +2176,11 @@ def _history_memory_arm(failures: list) -> str:
 def _hidden_lines_arm(failures: list) -> None:
     """Hidden added lines (Windows-safe: nulbyte.md, empty hooks dir, ignore_cleanup_errors) + UTF-16/copy/renames + %e encoding."""
     names = ["plain.md", "attr.md", "binary.md", "driver.md", "conv.md", "nulbyte.md", "a blank.md", "\u0142.md", "cr.md", "ff.md", "ls.md",
-             "plus.md", "plusb.md", "copy.md", "utf16.md"]
-    before = {"nulbyte.md": "\0\n", "cr.md": "fine\r", "ff.md": "fine\f", "ls.md": "fine\u2028", "plus.md": "++ ", "plusb.md": "++ b/x ", "utf16.md": "fine\n"}
+             "plus.md", "plusb.md", "copy.md", "utf16.md", "letter.md"]
+    before = {"nulbyte.md": "\0\n", "cr.md": "fine\r", "ff.md": "fine\f", "ls.md": "fine\u2028", "plus.md": "++ ", "plusb.md": "++ b/x ", "utf16.md": "fine\n",
+              "letter.md": "abc\0"}
     bad = {n: f"cited at {_SEAT}/briefs/hidden-{i}.md" for i, n in enumerate(names + ["mv.md"])}
+    bad["letter.md"] = bad["letter.md"].removeprefix("cited at ")      # the path right behind a letter and a NUL
     long = "".join(f"clean line {i} of a file long enough to match\n" for i in range(30))
     attributes = "attr.md -diff\nbinary.md binary\ndriver.md diff=hide\nconv.md diff=conv\n"
     settings = [("diff.hide.command", "true"), ("diff.conv.textconv", "true"), ("diff.external", "true"), ("diff.dstPrefix", "x/"),
@@ -2197,6 +2201,12 @@ def _hidden_lines_arm(failures: list) -> None:
         git("add", "-A"); git("commit", "-q", "-m", "hidden"); tip = git("rev-parse", "HEAD")
         try:
             os.chdir(repo)
+            put("once.md", "a\0 " + bad["plain.md"])              # both readings of this line find it
+            git("add", "once.md"); git("commit", "-q", "-m", "once")
+            said = sum(f == "once.md" for f, _, _ in scan(added_lines("HEAD~1..HEAD")))
+            if said != 1:
+                failures.append(f"--range must say a finding once that stands behind a NUL and a blank, not {said} times")
+            git("reset", "-q", "--hard", "HEAD~1")
             for key, val in [("", "")] + settings:
                 if key: git("config", key, val)
                 if key == "diff.relative": os.mkdir("below"); os.chdir("below")
@@ -2594,6 +2604,17 @@ def empty_tree_sha() -> str:
 ADDED_DIFF = ["git", "-c", "core.quotePath=false", "diff", "--text", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "--unified=0", "--no-color", "--no-relative", "-M"]
 
 
+def _readings(path: str, line: str):
+    """(path, line) as it is read without its NULs, which stand between the letters of UTF-16; and the line as it is too, when that says
+    more: a path right behind a letter and a NUL is one word with that letter once the NUL is gone (gemini, 2026-12-25)."""
+    bare = line.replace("\0", "")
+    yield path, bare
+    if bare != line:
+        said = {w for shapes in (FORBIDDEN, NEW_ONLY) for _, w, _ in scan([(path, bare)], shapes)}
+        if any(w not in said for shapes in (FORBIDDEN, NEW_ONLY) for _, w, _ in scan([(path, line)], shapes)):
+            yield path, line
+
+
 def _stream_added(argv: list[str]):
     """Yield (path, added text) for every `+` line of the diff `argv` prints, AS IT ARRIVES.
 
@@ -2608,13 +2629,14 @@ def _stream_added(argv: list[str]):
         with io.TextIOWrapper(p.stdout, encoding="utf-8", errors="replace", newline="\n") as out:
             hunk = False
             for physical in out:
-                line = physical.rstrip("\n").replace("\0", "")
+                line = physical.rstrip("\n")
                 if line.startswith(("diff --git ", "@@")):
                     hunk = line.startswith("@@")
                 elif not hunk and line.startswith("+++ "):
                     path = line[4:].removesuffix("\t").removeprefix("b/")   # git ends a name that holds a blank with a tab
                 elif hunk and line.startswith("+"):
-                    yield from ((path, part) for part in line[1:].splitlines() or [""])
+                    for part in line[1:].splitlines() or [""]:
+                        yield from _readings(path, part)
         rc = p.wait()
     if rc != 0:
         raise subprocess.CalledProcessError(rc, argv)
