@@ -194,6 +194,10 @@ pub(crate) struct AppState {
     pub(crate) tabs: Vec<TabState>,
     pub(crate) active_tab: usize,
     pub(crate) active_tool: ToolKind,
+    /// Tool to restore when the spacebar pass-through to Hand
+    /// releases. None when no Space-held pass-through is active. Per
+    /// HAND_TOOL.md §Spacebar pass-through.
+    pub(crate) prior_tool_for_spacebar: Option<ToolKind>,
     pub(crate) app_config: super::workspace::AppConfig,
     pub(crate) workspace_layout: super::workspace::WorkspaceLayout,
     /// Which fill/stroke square is on top (active). true = fill, false = stroke.
@@ -637,6 +641,7 @@ impl AppState {
             tabs,
             active_tab,
             active_tool: ToolKind::Selection,
+            prior_tool_for_spacebar: None,
             app_config,
             workspace_layout,
             fill_on_top: true,
@@ -1335,10 +1340,22 @@ impl AppState {
         let cw = canvas.client_width() as f64;
         let ch = canvas.client_height() as f64;
         if cw <= 0.0 || ch <= 0.0 { return; }
+        // Cloned before the &mut borrow of self.tabs. Centring resolves
+        // `active_document.current_artboard`, so it needs the Artboards
+        // panel's selection, which lives here on AppState.
+        let panel_selection = self.artboards_panel_selection.clone();
         if let Some(tab) = self.tabs.get_mut(self.active_tab) {
-            // excised for O96: VIEWPORT S1
+            let was_default = (tab.model.viewport_w - 888.0).abs() < 0.5
+                && (tab.model.viewport_h - 900.0).abs() < 0.5;
             tab.model.viewport_w = cw;
             tab.model.viewport_h = ch;
+            // If we were using the construction-time default
+            // viewport, re-center the document on the real canvas
+            // size now that we know it. Per ZOOM_TOOL.md
+            // §Document-open behavior.
+            if was_default {
+                tab.model.center_view_on_current_artboard(&panel_selection);
+            }
         }
     }
 

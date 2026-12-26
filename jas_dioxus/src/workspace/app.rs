@@ -751,8 +751,74 @@ pub fn App() -> Element {
         }
     };
 
-    // excised for O96: VIEWPORT S4: the wheel arrives here
-    let on_wheel = move |_evt: Event<WheelData>| {};
+    let on_wheel = {
+        // App-level wheel handling. Modifier conventions, in priority
+        // order:
+        //   Alt   -> zoom in/out anchored at cursor
+        //   Cmd   -> horizontal pan (artboard moves L/R)
+        //   Ctrl  -> vertical pan (artboard moves U/D, same as plain)
+        //   none  -> vertical pan (conventional scroll)
+        // Modifier-driven gestures work regardless of active tool so
+        // the user gets consistent navigation everywhere.
+        let act = act.clone();
+        let act_canvas = act_canvas.clone();
+        move |evt: Event<WheelData>| {
+            let coords = evt.data().element_coordinates();
+            let cx = coords.x;
+            let cy = coords.y;
+            let mods = evt.data().modifiers();
+            let km = crate::tools::tool::KeyMods {
+                shift: mods.shift(),
+                ctrl: mods.ctrl(),
+                alt: mods.alt(),
+                meta: mods.meta(),
+            };
+            let delta = evt.data().delta();
+            // Coalesce WheelDelta units into pixel-equivalent (dx, dy).
+            // Lines / pages get conventional scale factors so the user
+            // sees similar amplitude across input devices.
+            use dioxus::html::geometry::WheelDelta;
+            let (dx, dy) = match delta {
+                WheelDelta::Pixels(p)  => (p.x, p.y),
+                WheelDelta::Lines(p)   => (p.x * 16.0, p.y * 16.0),
+                WheelDelta::Pages(p)   => (p.x * 800.0, p.y * 800.0),
+            };
+            if km.alt {
+                // Alt + wheel: zoom in (wheel up, dy < 0) or out
+                // (wheel down, dy > 0), anchored at the cursor.
+                evt.prevent_default();
+                let action = if dy < 0.0 { "zoom_in" } else { "zoom_out" };
+                (act.borrow_mut())(Box::new(move |st: &mut AppState| {
+                    let mut params = serde_json::Map::new();
+                    params.insert("anchor_x".into(), serde_json::json!(cx));
+                    params.insert("anchor_y".into(), serde_json::json!(cy));
+                    crate::interpreter::renderer::dispatch_action(action, &params, st);
+                }));
+                return;
+            }
+            if km.meta {
+                // Cmd + wheel: horizontal pan. Wheel-down conventionally
+                // scrolls content up; the horizontal analogue scrolls
+                // content left, i.e. view_offset_x decreases by dy.
+                evt.prevent_default();
+                (act_canvas.borrow_mut())(Box::new(move |st: &mut AppState| {
+                    if let Some(tab) = st.tab_mut() {
+                        tab.model.view_offset_x -= dy;
+                    }
+                }));
+                return;
+            }
+            // No modifier OR Ctrl: vertical pan. Plain wheel mirrors
+            // Ctrl+wheel since that matches the conventional "scroll"
+            // behavior users expect from a mouse wheel.
+            evt.prevent_default();
+            (act_canvas.borrow_mut())(Box::new(move |st: &mut AppState| {
+                if let Some(tab) = st.tab_mut() {
+                    tab.model.view_offset_y -= dy;
+                }
+            }));
+        }
+    };
 
 
     // --- Keyboard events ---
