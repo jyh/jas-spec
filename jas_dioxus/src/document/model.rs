@@ -477,18 +477,19 @@ impl Model {
     /// is the topmost one in `artboards_panel_selection`, else the first.
     ///
     /// Nothing changes until the viewport is measured; the caller runs it then.
-    /// A document with no artboard opens at 100% with its offsets untouched.
+    /// Nor does anything, the level included, with no artboard (B20) or where
+    /// the fit has no room (B21).
     pub fn center_view_on_current_artboard(&mut self, artboards_panel_selection: &[String]) {
         if !self.viewport_measured() {
             return;
         }
-        self.zoom_level = 1.0;
         let current = crate::document::artboard::current_artboard(
             &self.document.artboards, artboards_panel_selection);
         let Some((x, y, w, h)) = current.map(|a| (a.x, a.y, a.width, a.height)) else {
             return;
         };
         if w <= self.viewport_w && h <= self.viewport_h {
+            self.zoom_level = 1.0;
             self.view_offset_x = (self.viewport_w - w) / 2.0 - x;
             self.view_offset_y = (self.viewport_h - h) / 2.0 - y;
         } else {

@@ -54,9 +54,10 @@ fn union(boxes: impl Iterator<Item = Bounds>) -> Option<Bounds> {
         .map(|(x0, y0, x1, y1)| (x0, y0, x1 - x0, y1 - y0))
 }
 
-/// The box `elem` is painted in, in its parent's coordinates: strokes counted
-/// (DECISION B17) and transforms applied. `Document::bounds` applies none.
-/// `None` when it occupies nothing.
+/// The box `elem` counts with in `fit_in_window`: strokes counted as painted
+/// (DECISION B17), hidden elements too (B18), an element's own transform not
+/// applied (B19). A group's or layer's transform is applied to what it holds,
+/// which B19 leaves undecided. `None` when it occupies nothing.
 fn painted_box(elem: &Element, resolver: &dyn ElementResolver) -> Option<Bounds> {
     let own = match elem {
         Element::Live(LiveVariant::Transformed(t)) => {
@@ -68,8 +69,8 @@ fn painted_box(elem: &Element, resolver: &dyn ElementResolver) -> Option<Bounds>
         },
     };
     Some(match elem.transform() {
-        Some(t) => aabb_through(own, t),
-        None => own,
+        Some(t) if elem.is_group_or_layer() => aabb_through(own, t),
+        _ => own,
     })
 }
 

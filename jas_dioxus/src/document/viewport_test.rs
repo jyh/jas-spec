@@ -10,7 +10,7 @@ use crate::document::artboard::Artboard;
 use crate::document::document::Document;
 use crate::document::model::Model;
 use crate::geometry::element::{
-    Color, CommonProps, Element, Fill, LayerElem, RectElem, Stroke, Transform,
+    Color, CommonProps, Element, Fill, LayerElem, RectElem, Stroke, StrokeAlign, Transform, Visibility,
 };
 use crate::geometry::svg::svg_to_document;
 use crate::geometry::test_json::document_to_test_json;
@@ -241,9 +241,52 @@ fn the_elements_box_is_the_painted_one() {
                 (8.0, 18.0, 104.0, 54.0), "B17: half the stroke on every side");
     let t = Some(Transform::translate(100.0, 50.0));
     assert_fits(model_of(vec![rect(0.0, 0.0, 10.0, 10.0, None, t)], None),
-                (100.0, 50.0, 10.0, 10.0), "where the element is drawn");
+                (0.0, 0.0, 10.0, 10.0), "B19: before the element's own transform");
     assert_fits(model_of(vec![rect(1.0, 2.0, 10.0, 10.0, None, t)], Some(Transform::scale(2.0, 2.0))),
-                (202.0, 104.0, 20.0, 20.0), "through its layer's transform too");
+                (2.0, 4.0, 20.0, 20.0), "through its layer's transform, which B19 does not decide");
+}
+
+/// The view after `fit_in_window` on `children`, from V in a 900 x 640 viewport.
+fn fitted_from_v(children: Vec<Element>) -> Triple {
+    let mut m = model_of(children, None);
+    at(&mut m, V, (900.0, 640.0));
+    run_action(&mut m, "fit_in_window", json!({}));
+    view_of(&m)
+}
+
+fn stroked_12(align: StrokeAlign) -> Element {
+    let stroke = Stroke { align, ..Stroke::new(Color::BLACK, 12.0) };
+    rect(36.0, 36.0, 144.0, 72.0, Some(stroke), None)
+}
+
+/// cases_change.json, spec_change_f1 (B17).
+#[test]
+fn a_stroke_aligned_inside_adds_nothing_to_the_elements_box() {
+    assert_eq!(fitted_from_v(vec![stroked_12(StrokeAlign::Inside)]), (5.972222222222222, -195.0, -110.0));
+}
+
+/// cases_change.json, spec_change_f2 (B17).
+#[test]
+fn a_stroke_aligned_outside_adds_its_whole_width_to_the_elements_box() {
+    assert_eq!(fitted_from_v(vec![stroked_12(StrokeAlign::Outside)]),
+               (5.119047619047619, -102.85714285714278, -48.571428571428555));
+}
+
+/// cases_change.json, spec_change_f3 (B18).
+#[test]
+fn a_hidden_element_counts_in_the_elements_box() {
+    let mut hidden = rect(360.0, 288.0, 72.0, 72.0, None, None);
+    hidden.common_mut().visibility = Visibility::Invisible;
+    assert_eq!(fitted_from_v(vec![rect(36.0, 36.0, 144.0, 72.0, None, None), hidden]),
+               (1.8518518518518519, 16.666666666666686, -46.666666666666686));
+}
+
+/// cases_change.json, spec_change_f4 (B19).
+#[test]
+fn an_elements_own_transform_is_not_applied_in_the_elements_box() {
+    let t = Transform { a: 2.0, b: 0.0, c: 0.0, d: 2.0, e: 80.0, f: 40.0 };
+    assert_eq!(fitted_from_v(vec![rect(0.0, 0.0, 72.0, 36.0, None, Some(t))]),
+               (11.944444444444445, 20.0, 105.0));
 }
 
 #[test]
@@ -354,8 +397,27 @@ fn opening_waits_for_a_measured_viewport_and_needs_an_artboard() {
     for vp in [(0.0, 0.0), (900.0, 0.0), (0.0, 900.0)] {
         assert_eq!(view_of(&opened(vec![letter("a", 0.0, 0.0)], vp, &[])), W, "{vp:?}");
     }
-    assert_eq!(view_of(&opened(vec![], (888.0, 900.0), &[])), (1.0, 500.0, 400.0),
-               "no artboard: 100 percent, the offsets as they were");
-    assert_eq!(view_of(&opened(vec![letter("a", 0.0, 0.0)], (30.0, 30.0), &[])), (1.0, 500.0, 400.0),
-               "no room inside the margins: the fit changes nothing after z = 1.0");
+    assert_eq!(view_of(&opened(vec![], (888.0, 900.0), &[])), W,
+               "B20: no artboard, nothing changes");
+    assert_eq!(view_of(&opened(vec![letter("a", 0.0, 0.0)], (30.0, 30.0), &[])), W,
+               "B21: no room inside the margins, nothing changes");
+}
+
+/// cases_change.json, spec_change_o1 (B20).
+#[test]
+fn opening_a_document_with_no_artboard_changes_nothing() {
+    let mut m = seeded("two_rects.svg", V, (900.0, 640.0));
+    assert!(m.document().artboards.is_empty());
+    m.center_view_on_current_artboard(&[]);
+    assert_eq!(view_of(&m), V);
+}
+
+/// cases_change.json, spec_change_o2 (B21).
+#[test]
+fn opening_where_the_fit_has_no_room_changes_nothing() {
+    let mut m = seeded("two_artboards.svg", V, (30.0, 30.0));
+    let first = &m.document().artboards[0];
+    assert_eq!((first.x, first.y, first.width, first.height), (0.0, 0.0, 72.0, 72.0));
+    m.center_view_on_current_artboard(&[]);
+    assert_eq!(view_of(&m), V);
 }
