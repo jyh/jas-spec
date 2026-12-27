@@ -228,7 +228,7 @@ _EMPLOYER = ["lo" + "ca", "ho" + "ll", "pcc-" + "bios", "safe_" + "dav1d", "safe
 #   watched by the public gates, never its contents; scrub-roots-census UNWATCHED 6 pairs → 0), an ordinary word ⇒ qualified forms only.
 # tutor ADDED 2026-10-20 (the coaching tree, O87, born 2026-10-19 at council ⑩; local-only; the fleet map lists it private;
 #   scrub-roots-census UNWATCHED 6 pairs → 0), an ordinary word ⇒ qualified forms only.
-_LOCALONLY = ["ho" + "me", "soc" + "ial", "con" + "tent", "stu" + "dio", "jag" + "uar", "tu" + "tor"]
+_LOCALONLY = ["ho" + "me", "soc" + "ial", "con" + "tent", "stu" + "dio", "jag" + "uar", "tu" + "tor", "leo" + "pard"]
 # vir ADDED 2026-11-29 as _BAREONLY (this copy predates its 2026-10-31 private entry): jyh/vir is PUBLIC since 2026-11-01
 #   (the fleet map), so a path into its checkout is a path into a public repo (declared out of scope above). Its history
 #   was rewritten for the flip and the pre-rewrite history is private, so its BARE-REPOSITORY form is watched.
@@ -1082,6 +1082,10 @@ def _self_test_inner() -> int:
         ("ja-jaguar", "see projects/claude/" + "ja" + "guar" + "/notes/x.md"),
         ("ja-jaguar-bs", "see projects" + chr(92) + "claude" + chr(92) + "ja" + "guar" + chr(92) + "x.md"),
         ("ja-jaguar-repo", "pushed to Saltworks/" + "ja" + "guar" + ".git"),
+        # 2026-12-27: one more name, qualified forms only. Split differently from `_LOCALONLY`.
+        ("lp-name", "see projects/claude/" + "le" + "opard" + "/notes/x.md"),
+        ("lp-name-bs", "see projects" + chr(92) + "claude" + chr(92) + "le" + "opard" + chr(92) + "x.md"),
+        ("lp-name-repo", "pushed to Saltworks/" + "le" + "opard" + ".git"),
         # 2026-10-20: tutor (the coaching tree), qualified forms only. Split differently from `_LOCALONLY`.
         ("tu-tutor", "see projects/claude/" + "tut" + "or" + "/log/x.md"),
         ("tu-tutor-bs", "see projects" + chr(92) + "claude" + chr(92) + "tut" + "or" + chr(92) + "x.md"),
